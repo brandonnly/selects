@@ -26,12 +26,12 @@ export function FakeModeBanner() {
   return (
     <div
       role="status"
-      aria-label="Fake mode"
+      aria-label="Fake mode: nothing is posted for real"
       className="flex items-center gap-1.5 text-xs text-muted-foreground"
     >
       <FlaskConical aria-hidden className="size-4" />
       <span>
-        Fake mode<span className="md:hidden lg:inline"> · Nothing is posted</span>
+        Fake mode<span className="max-[360px]:hidden"> · Nothing is posted for real</span>
       </span>
     </div>
   );

@@ -43,7 +43,7 @@ export function App() {
             className="flex min-h-11 items-center gap-2 font-serif text-3xl tracking-tight"
           >
             <img src="/favicon.svg" alt="" className="size-8" />
-            Selects
+            <span className="md:max-lg:sr-only">Selects</span>
           </NavLink>
           <nav aria-label="Screens" className="desktop-nav hidden md:flex">
             {screens.map(({ path, label }) => (
