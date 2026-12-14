@@ -7,28 +7,36 @@ export function FramePreview({ selectId, version, alt }: { selectId: string; ver
   const url = `/api/selects/${encodeURIComponent(selectId)}/frame?width=${PREVIEW_WIDTH}&v=${version}`;
   const [loaded, setLoaded] = useState<string | undefined>();
   const [failed, setFailed] = useState<string | undefined>();
-  const shownOnce = loaded !== undefined;
-  const loading = loaded !== url && failed !== url;
+  const current = loaded === url;
+  const loading = !current && failed !== url;
 
   return (
     <div aria-busy={loading} className="relative mx-auto aspect-[4/5] w-full max-w-md">
-      {!shownOnce && (
+      {loaded === undefined && (
         <img
           src={`/api/selects/${encodeURIComponent(selectId)}/thumbnail`}
           alt={failed === url ? alt : ""}
           className="absolute inset-0 size-full object-contain p-6 opacity-60"
         />
       )}
-      <img
-        src={url}
-        alt={alt}
-        onLoad={() => setLoaded(url)}
-        onError={() => setFailed(url)}
-        className={cn(
-          "relative size-full object-contain transition-opacity",
-          !shownOnce ? "opacity-0" : loading && "opacity-70",
-        )}
-      />
+      {loaded !== undefined && !current && (
+        <img
+          key={loaded}
+          src={loaded}
+          alt={alt}
+          className={cn("absolute inset-0 size-full object-contain", loading && "opacity-70")}
+        />
+      )}
+      {failed !== url && (
+        <img
+          key={url}
+          src={url}
+          alt={current ? alt : ""}
+          onLoad={() => setLoaded(url)}
+          onError={() => setFailed(url)}
+          className={cn("relative size-full object-contain", !current && "opacity-0")}
+        />
+      )}
       {failed === url && (
         <p
           role="alert"
