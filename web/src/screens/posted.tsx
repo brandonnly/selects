@@ -402,7 +402,7 @@ function Resolve({ post, onResolved }: { post: Post; onResolved: () => Promise<v
 function DryRunRow({ post }: { post: Post }) {
   const report = post.report;
   return (
-    <li className="flex flex-col items-start gap-6 py-5 sm:flex-row">
+    <li className="flex flex-col gap-6 py-5 sm:flex-row sm:items-start">
       <img
         src={`/api/posts/${encodeURIComponent(post.id)}/frame`}
         alt="The frame this dry run rendered"

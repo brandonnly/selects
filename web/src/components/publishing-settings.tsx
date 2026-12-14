@@ -203,6 +203,7 @@ function InstagramAccount({
           <Dialog
             open={confirmRemove}
             onOpenChange={(value) => {
+              if (busy) return;
               setRemoveFailed(false);
               setConfirmRemove(value);
             }}

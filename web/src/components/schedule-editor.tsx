@@ -256,8 +256,8 @@ export function ScheduleEditor({
             <span className="text-destructive">Grace period: {parsed.errors.grace}</span>
           )}
           <span id="grace-help" className="text-xs text-muted-foreground">
-            If Selects is over a minute late, only the latest missed slot can post within this period. Use 0
-            to skip late posts. Maximum {LIMITS.graceMinutes} minutes.
+            A slot found over a minute late (Selects was down, or checked late) posts only within this period,
+            and only the latest one. Use 0 to never post late. Maximum {LIMITS.graceMinutes} minutes.
           </span>
         </label>
       </div>

@@ -31,7 +31,7 @@ export function FakeModeBanner() {
     >
       <FlaskConical aria-hidden className="size-4" />
       <span>
-        Fake mode<span className="md:hidden lg:inline"> · Local only</span>
+        Fake mode<span className="md:hidden lg:inline"> · Nothing is posted</span>
       </span>
     </div>
   );

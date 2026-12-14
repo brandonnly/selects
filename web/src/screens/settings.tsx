@@ -67,7 +67,7 @@ export function SettingsScreen() {
         <TabsContent value="alerts" forceMount>
           <NotificationSettings />
         </TabsContent>
-        <TabsContent value="privacy" forceMount>
+        <TabsContent value="privacy">
           <section aria-labelledby="privacy-zones" className="flex flex-col gap-3">
             <h2 id="privacy-zones" className="section-title">
               Privacy zones

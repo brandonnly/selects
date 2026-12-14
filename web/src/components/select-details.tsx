@@ -81,8 +81,9 @@ export function SelectDetails({
             if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
           }}
           onCloseAutoFocus={(event) => {
+            if (!opener.current?.isConnected) return;
             event.preventDefault();
-            opener.current?.focus({ preventScroll: true });
+            opener.current.focus({ preventScroll: true });
           }}
           className="w-full gap-0 pt-[env(safe-area-inset-top)] sm:max-w-4xl"
         >
@@ -100,6 +101,7 @@ export function SelectDetails({
             <div className="bg-muted p-6 md:sticky md:top-0 md:grid md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:place-items-center md:self-start">
               <div className="print mx-auto w-full max-w-[min(36svh,21rem)] md:max-w-[min(64svh,24rem)]">
                 <FramePreview
+                  key={select.id}
                   selectId={select.id}
                   version={version}
                   alt={`${select.fileName} on its frame`}

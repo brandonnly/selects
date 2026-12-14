@@ -121,7 +121,7 @@ export function QueueScreen() {
   );
 
   return (
-    <Screen title="Queue" hideTitle={view !== undefined || !loadError.schedule}>
+    <Screen title="Queue" hideTitle={view !== undefined}>
       {(loadError.schedule || loadError.queue) && (
         <div
           role="alert"
@@ -320,7 +320,7 @@ function Status({
             <Button variant={view.schedule.slots.length === 0 ? "default" : "outline"} size="sm">
               <CalendarDays className="size-4" aria-hidden />
               {view.paused
-                ? "Resume posting"
+                ? "Posting paused"
                 : view.schedule.slots.length === 0
                   ? "Set schedule"
                   : "Schedule"}
@@ -475,12 +475,21 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
                     : "print mx-auto w-48"
                 }
               >
-                <FramePreview
-                  key={run.selectId}
-                  selectId={run.selectId}
-                  alt={run.fileName ?? "Next up"}
-                  version={0}
-                />
+                {index === firstPrint ? (
+                  <FramePreview
+                    key={run.selectId}
+                    selectId={run.selectId}
+                    alt={run.fileName ?? "Next up"}
+                    version={0}
+                  />
+                ) : (
+                  <img
+                    src={`/api/selects/${encodeURIComponent(run.selectId)}/thumbnail`}
+                    alt={run.fileName ?? "Next up"}
+                    loading="lazy"
+                    className="aspect-[4/5] w-full object-cover"
+                  />
+                )}
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">

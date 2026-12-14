@@ -6,7 +6,7 @@ const variants = {
   default: "bg-primary text-primary-foreground hover:bg-primary/90",
   outline: "bg-secondary text-secondary-foreground hover:bg-foreground/10",
   ghost: "text-muted-foreground hover:bg-foreground/10",
-  destructive: "text-destructive hover:bg-destructive/10",
+  destructive: "border border-destructive text-destructive hover:bg-destructive/10",
 } as const;
 
 const sizes = {

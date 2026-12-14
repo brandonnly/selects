@@ -29,8 +29,10 @@ const screens = [...daily, ...tools];
 export function App() {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
+  const here = pathname.replace(/\/+$/, "");
   useEffect(() => {
     if (pathname) window.scrollTo(0, 0);
+    setOpen(false);
   }, [pathname]);
   return (
     <>
@@ -77,7 +79,7 @@ export function App() {
           </NavLink>
         ))}
         <Sheet open={open} onOpenChange={setOpen}>
-          <SheetTrigger data-active={tools.some(({ path }) => pathname === path)}>
+          <SheetTrigger data-active={tools.some(({ path }) => here === path)}>
             <Ellipsis aria-hidden />
             More
           </SheetTrigger>

@@ -68,7 +68,8 @@ export function GallerySettings() {
           {gallery.availability.available ? (
             <>
               <p className="text-muted-foreground">
-                Existing gallery posts stay until you remove them in Posted.
+                Turning it off stops new posts; posts already in the gallery stay until removed on the Posted
+                screen.
               </p>
               <p className="break-all text-xs text-muted-foreground">
                 Manifest: <span data-testid="manifest-url">{gallery.availability.manifestUrl}</span>
