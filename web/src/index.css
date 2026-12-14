@@ -59,15 +59,15 @@
   background: color-mix(in srgb, var(--card) 85%, transparent);
   color: var(--muted-foreground);
 }
-:where(.selects-map .leaflet-control-attribution) a {
+.selects-map .leaflet-control-attribution :is(a) {
   color: var(--foreground);
 }
-:where(.selects-map .leaflet-bar) a {
+.selects-map .leaflet-bar :is(a) {
   background: var(--card);
   color: var(--card-foreground);
   border-color: var(--border);
 }
-:where(.selects-map .leaflet-bar) a:hover {
+.selects-map .leaflet-bar :is(a):hover {
   background: var(--accent);
 }
 .selects-zone {
@@ -242,9 +242,9 @@ main.page {
     border-radius: inherit;
     font-size: 0.7rem;
     font-weight: 500;
-    transition:
-      background 0.18s,
-      transform 0.18s;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform 0.18s;
+    }
   }
   .dock svg {
     width: 21px;
@@ -255,8 +255,10 @@ main.page {
     background: var(--primary);
     color: var(--primary-foreground);
   }
-  .dock > :active {
-    transform: scale(0.94);
+  @media (prefers-reduced-motion: no-preference) {
+    .dock > :active {
+      transform: scale(0.94);
+    }
   }
 }
 .tray {
@@ -295,4 +297,78 @@ main.page {
   max-width: 100%;
   overflow-y: auto;
   padding: calc(1.25rem + env(safe-area-inset-top)) 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
+}
+.workbench {
+  display: grid;
+  gap: 2rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.preferences > [role="tabpanel"] {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+.preferences > [role="tabpanel"][data-state="inactive"] {
+  display: none;
+}
+.preferences > [role="tabpanel"] > section {
+  padding-block: 1.5rem;
+}
+.preferences > [role="tabpanel"] > section + section {
+  border-top: 1px solid var(--border);
+}
+@media (width >= 48rem) {
+  .workbench {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 8%;
+  }
+  .preferences > [role="tabpanel"] > section {
+    display: grid;
+    grid-template-columns: 28% minmax(0, 1fr);
+    padding-block: 2rem;
+  }
+  .preferences > [role="tabpanel"] > section > :not(h2) {
+    grid-column: 2;
+    max-width: 38rem;
+    line-height: 1.6;
+  }
+  .preferences [role="tab"] {
+    padding-inline: 1.5rem;
+  }
+}
+.editor-sheet [data-slot="sheet-close"] {
+  top: calc(0.5rem + env(safe-area-inset-top));
+}
+.selects-map .leaflet-control-zoom :is(a) {
+  height: 44px;
+  width: 44px;
+  line-height: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="sheet-content"][data-state="open"] {
+    animation: reveal 200ms cubic-bezier(0.2, 0.7, 0.25, 1);
+  }
+  .tray[data-state="open"] {
+    --travel: 0 1.5rem;
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      translate: var(--travel, 1.5rem 0);
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+}
+.selects-zone-centre::before,
+.selects-zone-handle::before {
+  content: "";
+  position: absolute;
+  inset: -15px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground);
 }

@@ -141,12 +141,11 @@ export function LibraryScreen() {
         <label htmlFor="toggle-library" className="flex items-center gap-3 text-sm">
           <Switch
             id="toggle-library"
+            aria-label="Mark new uploads as already posted"
             checked={alreadyPosted}
             onCheckedChange={(checked) => setAlreadyPosted(checked)}
           />
-          <span>
-            <span className="sr-only">Mark new uploads as </span>Already posted
-          </span>
+          Mark uploads as posted
         </label>
         <Button
           variant="ghost"

@@ -74,8 +74,8 @@ export function ScheduleEditor({
   return (
     <form className="flex flex-col gap-4" aria-label="Schedule" onSubmit={(event) => event.preventDefault()}>
       {draft.slots.length === 0 && (
-        <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-          No slots: nothing posts until one is added.
+        <p className="bg-muted p-4 text-sm text-muted-foreground">
+          Add a slot to start posting on a schedule.
         </p>
       )}
       <ul className="flex flex-col gap-3">
@@ -256,9 +256,8 @@ export function ScheduleEditor({
             <span className="text-destructive">Grace period: {parsed.errors.grace}</span>
           )}
           <span id="grace-help" className="text-xs text-muted-foreground">
-            A slot found more than a minute late (Selects was down, or checked late) counts as late and posts
-            only within this long, and only the latest; 0 never posts late. Up to {LIMITS.graceMinutes}{" "}
-            minutes.
+            If Selects is over a minute late, only the latest missed slot can post within this period. Use 0
+            to skip late posts. Maximum {LIMITS.graceMinutes} minutes.
           </span>
         </label>
       </div>

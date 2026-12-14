@@ -164,8 +164,8 @@ export function PrivacyZones() {
           </label>
         </div>
         <p className="text-xs text-muted-foreground">
-          Tap the map to drop a point, then drag the white handle to size the zone. Or type the coordinates in
-          decimal degrees. The map's tiles come from OpenStreetMap, which sees the area on screen.
+          Tap the map, then drag the edge to size the zone. Or type the coordinates in decimal degrees. The
+          map's tiles come from OpenStreetMap, which sees the area on screen.
         </p>
         {showErrors && "error" in read && <p className="text-sm text-destructive">{read.error}</p>}
         <div>
@@ -186,11 +186,9 @@ export function PrivacyZones() {
 
       {zones !== undefined &&
         (zones.length === 0 ? (
-          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-            No privacy zones yet.
-          </p>
+          <p className="border-t py-4 text-sm text-muted-foreground">No privacy zones yet.</p>
         ) : (
-          <ul aria-label="Privacy zones" className="flex flex-col divide-y rounded-lg border bg-card">
+          <ul aria-label="Privacy zones" className="flex flex-col divide-y border-t">
             {zones.map((zone) => (
               <li key={zone.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
                 <span className="min-w-0">

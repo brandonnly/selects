@@ -1,6 +1,13 @@
 import type { FontOverride, FrameField, FrameSettings, Select } from "@selects/server";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "@/api";
+import {
+  Select as ChoiceSelect,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useAutosave, useSettled } from "@/lib/autosave";
 import { previewUrl } from "@/lib/frame";
@@ -77,8 +84,8 @@ export function FrameScreen() {
   return (
     <Screen title="Frame">
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
-      <div className="flex flex-col gap-8 md:grid md:grid-cols-[minmax(0,1fr)_18rem] md:items-start">
-        <section aria-labelledby="preview" className="flex flex-col gap-3">
+      <div className="workbench">
+        <section aria-labelledby="preview" className="flex min-w-0 flex-col gap-6 md:sticky md:top-5">
           <h2 id="preview" className="sr-only">
             Preview
           </h2>
@@ -103,7 +110,7 @@ export function FrameScreen() {
             onSubmit={(event) => event.preventDefault()}
           >
             <Choice
-              legend="Frame"
+              legend="Frame color"
               name="color"
               value={settings.color}
               options={[
@@ -133,30 +140,34 @@ export function FrameScreen() {
               <label htmlFor="typeface" className="font-medium">
                 Typeface
               </label>
-              <select
-                id="typeface"
-                aria-describedby="typeface-note"
+              <ChoiceSelect
                 value={settings.typeface}
-                onChange={(event) =>
-                  change({ typeface: event.currentTarget.value as FrameSettings["typeface"] })
-                }
-                className="h-10 rounded-md border bg-card px-3 text-base text-card-foreground md:text-sm"
+                onValueChange={(value) => change({ typeface: value as FrameSettings["typeface"] })}
               >
-                {options.typefaces.map((typeface) => (
-                  <option key={typeface.id} value={typeface.id}>
-                    {typeface.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="typeface" aria-describedby="typeface-note">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {options.typefaces.map((typeface) => (
+                    <SelectItem key={typeface.id} value={typeface.id}>
+                      {typeface.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </ChoiceSelect>
               <span id="typeface-note">
                 <FontOverrideNote override={options.fontOverride} />
               </span>
             </div>
 
-            <fieldset className="flex flex-col gap-2 text-sm">
-              <legend className="mb-2 font-medium">Show</legend>
+            <fieldset className="grid gap-x-6 text-sm sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+              <legend className="section-title mb-2">Capture data</legend>
               {(Object.keys(FIELD_LABELS) as FrameField[]).map((field) => (
-                <label htmlFor={`frame-${field}`} key={field} className="flex items-center gap-2">
+                <label
+                  htmlFor={`frame-${field}`}
+                  key={field}
+                  className="flex items-center gap-2 border-b py-1"
+                >
                   <Switch
                     id={`frame-${field}`}
                     checked={settings.fields[field]}
@@ -167,7 +178,7 @@ export function FrameScreen() {
                   {FIELD_LABELS[field]}
                 </label>
               ))}
-              <span className="text-xs text-muted-foreground">
+              <span className="col-span-full pt-2 text-xs text-muted-foreground">
                 A field a photo doesn't have is left off its frame.
               </span>
             </fieldset>
@@ -232,7 +243,7 @@ function Preview({ url, pending, empty }: { url: string | undefined; pending: bo
     <div className="flex flex-col gap-2">
       <div
         aria-busy={busy}
-        className="relative mx-auto aspect-[4/5] w-full max-w-md overflow-hidden rounded-md border bg-muted"
+        className="print mx-auto w-full max-w-[min(39svh,26rem)] overflow-hidden bg-muted md:max-w-[min(46svh,26rem)]"
       >
         {shown !== undefined && (
           <img
@@ -264,13 +275,13 @@ export function PreviewPicker({
   onChoose: (id: string) => void;
 }) {
   return (
-    <fieldset className="flex flex-col gap-2">
-      <legend className="mb-2 text-sm font-medium text-muted-foreground">Preview with</legend>
-      <div className="-mx-1 flex gap-2 overflow-x-auto p-1">
+    <fieldset className="min-w-0">
+      <legend className="sr-only">Preview with</legend>
+      <div className="-mx-1 flex snap-x gap-1.5 overflow-x-auto p-1.5">
         {selects.map((select) => (
           <label
             key={select.id}
-            className="relative size-16 shrink-0 cursor-pointer overflow-hidden rounded-md bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-primary has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+            className="relative h-16 w-14 shrink-0 cursor-pointer snap-start scroll-ml-1.5 overflow-hidden bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
           >
             <input
               type="radio"
@@ -331,11 +342,11 @@ function Choice<T extends string>({
   return (
     <fieldset className="flex flex-col gap-2 text-sm">
       <legend className="mb-2 font-medium">{legend}</legend>
-      <div className="flex rounded-md border bg-card p-1">
+      <div className="flex rounded-xl bg-muted p-1">
         {options.map((option) => (
           <label
             key={option.value}
-            className="flex-1 cursor-pointer rounded-sm px-3 py-2 text-center text-muted-foreground has-[:checked]:bg-secondary has-[:checked]:text-secondary-foreground has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+            className="flex flex-1 cursor-pointer items-center justify-center rounded-lg px-2 py-1 text-center text-muted-foreground has-[:checked]:bg-primary has-[:checked]:text-primary-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
           >
             <input
               type="radio"

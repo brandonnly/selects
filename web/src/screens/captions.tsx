@@ -3,9 +3,9 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { SelectContent, SelectItem, SelectTrigger, Select as TokenSelect } from "@/components/ui/select";
 import { useAutosave, useSettled } from "@/lib/autosave";
 import { insertToken, parseTags } from "@/lib/captions";
-import { cn } from "@/lib/utils";
 import { PreviewPicker } from "./frame";
 import { Screen } from "./screen";
 
@@ -127,10 +127,20 @@ export function CaptionsScreen() {
     );
 
   return (
-    <Screen title="Captions">
+    <Screen
+      title="Captions"
+      actions={
+        <a
+          className="inline-flex min-h-11 items-center text-sm underline underline-offset-4 md:hidden"
+          href="#caption-preview"
+        >
+          Preview ↓
+        </a>
+      }
+    >
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {draft !== undefined && (
-        <div className="flex flex-col gap-8 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-start">
+        <div className="workbench">
           <form
             aria-label="Caption templates"
             className="flex flex-col gap-6"
@@ -141,7 +151,7 @@ export function CaptionsScreen() {
               label="Caption"
               value={draft.caption}
               tokens={tokens}
-              rows={5}
+              rows={4}
               onChange={(caption) => change({ caption })}
             />
             <TemplateField
@@ -153,17 +163,17 @@ export function CaptionsScreen() {
               onChange={(altText) => change({ altText })}
             />
             <p className="text-xs text-muted-foreground">
-              A token a photo doesn't have is left out, with the separator next to it. A line whose tokens are
-              all missing is left out. Text in [square brackets] is left out when a token inside is missing.
+              Missing tokens drop out along with their separator. A line drops out if all its tokens are
+              missing. Text in [square brackets] drops out if any token inside is missing.
             </p>
 
             <fieldset className="flex flex-col gap-3 text-sm">
-              <legend className="mb-1 font-medium">Hashtag sets</legend>
+              <legend className="mb-2 section-title">Hashtag sets</legend>
               <p className="text-xs text-muted-foreground">
                 Each post uses one set, chosen at random, where the caption has {"{hashtags}"}.
               </p>
               {draft.sets.map((set, index) => (
-                <div key={set.key} className="flex flex-col gap-2 rounded-md border bg-card p-3">
+                <div key={set.key} className="flex flex-col gap-2 border-t pt-3">
                   <div className="flex items-center gap-2">
                     <input
                       aria-label={`Name of hashtag set ${index + 1}`}
@@ -176,6 +186,7 @@ export function CaptionsScreen() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      className="min-w-11"
                       aria-label={`Remove ${set.name.trim() || `hashtag set ${index + 1}`}`}
                       onClick={() => change({ sets: draft.sets.filter((other) => other.key !== set.key) })}
                     >
@@ -220,26 +231,32 @@ export function CaptionsScreen() {
             <Notes check={preview?.check} />
           </form>
 
-          <section aria-labelledby="caption-preview" className="flex flex-col gap-3 md:sticky md:top-6">
-            <h2 id="caption-preview" className="text-sm font-medium text-muted-foreground">
+          <section
+            aria-labelledby="caption-preview"
+            className="flex min-w-0 flex-col gap-4 md:sticky md:top-6"
+          >
+            <h2 id="caption-preview" className="section-title">
               Preview
             </h2>
             {selects?.length === 0 && (
-              <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+              <p className="bg-muted p-6 text-center text-sm text-muted-foreground">
                 Add a photo in the Library to preview its caption.
               </p>
             )}
+            {selects !== undefined && selects.length > 1 && (
+              <PreviewPicker selects={selects} chosen={previewId} onChoose={setPreviewId} />
+            )}
             {preview?.caption && (
-              <div className="flex flex-col gap-4 rounded-lg border bg-card p-4 text-card-foreground">
+              <div className="flex flex-col gap-5 border-t pt-5">
                 <div className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">Caption</span>
-                  <p className="whitespace-pre-wrap break-words text-sm">
+                  <span className="eyebrow text-muted-foreground">Caption</span>
+                  <p className="whitespace-pre-wrap break-words text-base leading-relaxed">
                     {preview.caption.caption || <Empty>No caption</Empty>}
                   </p>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">Alt text</span>
-                  <p className="whitespace-pre-wrap break-words text-sm">
+                  <span className="eyebrow text-muted-foreground">Alt text</span>
+                  <p className="whitespace-pre-wrap break-words text-base leading-relaxed">
                     {preview.caption.altText || <Empty>No alt text</Empty>}
                   </p>
                 </div>
@@ -260,7 +277,7 @@ export function CaptionsScreen() {
                     <label
                       // biome-ignore lint/suspicious/noArrayIndexKey: names can repeat while being typed.
                       key={index}
-                      className="cursor-pointer rounded-md border bg-card px-3 py-1.5 text-sm text-muted-foreground has-[:checked]:bg-secondary has-[:checked]:text-secondary-foreground has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+                      className="flex cursor-pointer items-center rounded-full bg-card px-3 py-1.5 text-sm text-muted-foreground has-[:checked]:bg-secondary has-[:checked]:text-secondary-foreground has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
                     >
                       <input
                         type="radio"
@@ -274,9 +291,6 @@ export function CaptionsScreen() {
                   ))}
                 </div>
               </fieldset>
-            )}
-            {selects !== undefined && selects.length > 1 && (
-              <PreviewPicker selects={selects} chosen={previewId} onChoose={setPreviewId} />
             )}
           </section>
         </div>
@@ -309,7 +323,6 @@ function Notes({ check }: { check: Preview["check"] | undefined }) {
   );
 }
 
-/** A template's text, with a button per token that puts it in at the cursor. */
 function TemplateField({
   id,
   label,
@@ -326,6 +339,7 @@ function TemplateField({
   onChange: (value: string) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const inserted = useRef(false);
   /** Where the cursor goes once the inserted token has rendered. */
   const cursor = useRef<number | undefined>(undefined);
 
@@ -344,15 +358,44 @@ function TemplateField({
         ? { start: value.length, end: value.length }
         : { start: element.selectionStart, end: element.selectionEnd };
     const next = insertToken(value, selection, token);
+    inserted.current = true;
     cursor.current = next.cursor;
     onChange(next.text);
   };
 
   return (
     <div className="flex flex-col gap-2 text-sm">
-      <label htmlFor={id} className="font-medium">
-        {label}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="section-title">
+          {label}
+        </label>
+        <TokenSelect value="" onValueChange={insert}>
+          <SelectTrigger
+            aria-label={`Insert a token in the ${label.toLowerCase()}`}
+            className="w-auto rounded-full border-0 bg-muted text-sm shadow-none"
+          >
+            <Plus aria-hidden />
+            Insert token
+          </SelectTrigger>
+          <SelectContent
+            position="popper"
+            align="end"
+            onCloseAutoFocus={(event) => {
+              if (inserted.current) {
+                event.preventDefault();
+                inserted.current = false;
+                field.current?.focus();
+              }
+            }}
+          >
+            {tokens.map((token) => (
+              <SelectItem key={token} value={token}>
+                {TOKEN_LABELS[token] ?? token}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </TokenSelect>
+      </div>
       <textarea
         ref={field}
         id={id}
@@ -360,24 +403,8 @@ function TemplateField({
         rows={rows}
         spellCheck={false}
         onChange={(event) => onChange(event.currentTarget.value)}
-        className="rounded-md border bg-card px-3 py-2 font-mono text-base text-card-foreground md:text-sm"
+        className="rounded-lg border bg-card px-4 py-3 font-mono text-base leading-relaxed text-card-foreground"
       />
-      <fieldset className="flex flex-wrap gap-1.5">
-        <legend className="sr-only">Insert a token in the {label.toLowerCase()}</legend>
-        {tokens.map((token) => (
-          <button
-            key={token}
-            type="button"
-            onClick={() => insert(token)}
-            className={cn(
-              "rounded-sm border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-              "focus-visible:outline-2 focus-visible:outline-ring",
-            )}
-          >
-            {TOKEN_LABELS[token] ?? token}
-          </button>
-        ))}
-      </fieldset>
     </div>
   );
 }

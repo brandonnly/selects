@@ -44,12 +44,12 @@ export function GallerySettings() {
 
   return (
     <section aria-labelledby="gallery" className="flex flex-col gap-3">
-      <h2 id="gallery" className="text-sm font-medium text-muted-foreground">
+      <h2 id="gallery" className="section-title">
         Gallery
       </h2>
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {gallery !== undefined && toggle !== undefined && (
-        <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
+        <div className="flex flex-col gap-2 text-sm">
           <label htmlFor="toggle-gallery-settings" className="flex items-center gap-2 font-medium">
             <Switch
               id="toggle-gallery-settings"
@@ -68,8 +68,7 @@ export function GallerySettings() {
           {gallery.availability.available ? (
             <>
               <p className="text-muted-foreground">
-                Turning it off stops new posts; posts already in the gallery stay until removed on the Posted
-                screen.
+                Existing gallery posts stay until you remove them in Posted.
               </p>
               <p className="break-all text-xs text-muted-foreground">
                 Manifest: <span data-testid="manifest-url">{gallery.availability.manifestUrl}</span>

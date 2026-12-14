@@ -81,8 +81,7 @@ export function PickRulesEditor({
           <Switch
             id="by-day"
             checked={draft.captureDay.on}
-            onCheckedChange={(checked) => {
-              const on = checked;
+            onCheckedChange={(on) => {
               setDraft((d) => ({ ...d, captureDay: { ...d.captureDay, on } }));
             }}
           />
@@ -107,8 +106,7 @@ export function PickRulesEditor({
           <Switch
             id="by-place"
             checked={draft.place.on}
-            onCheckedChange={(checked) => {
-              const on = checked;
+            onCheckedChange={(on) => {
               setDraft((d) => ({ ...d, place: { ...d.place, on } }));
             }}
           />

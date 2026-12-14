@@ -121,11 +121,11 @@ export function QueueScreen() {
   );
 
   return (
-    <Screen title="Queue" hideTitle>
+    <Screen title="Queue" hideTitle={view !== undefined || !loadError.schedule}>
       {(loadError.schedule || loadError.queue) && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 border-l-2 border-destructive pl-4 text-sm text-destructive"
+          className="flex flex-wrap items-center justify-between gap-4 border-l-2 border-destructive bg-muted p-5 text-sm text-destructive"
         >
           {view === undefined || queue === undefined
             ? "Couldn't load the queue and the schedule."
@@ -138,7 +138,10 @@ export function QueueScreen() {
 
       <div className="grid items-start gap-9 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-[7%]">
         {view !== undefined && (
-          <section aria-labelledby="next-up" className="flex min-w-0 flex-col gap-4">
+          <section
+            aria-labelledby="next-up"
+            className="flex min-w-0 flex-col gap-4 md:sticky md:top-6 md:has-[li+li]:static"
+          >
             <Status
               view={view}
               queued={queue?.queue.length ?? 0}
@@ -153,45 +156,52 @@ export function QueueScreen() {
           {view !== undefined && view.attention.length > 0 && (
             <Attention view={view} fresh={fresh} onAnswer={showAnswer} />
           )}
-          <section aria-labelledby="queued" className="flex flex-col gap-4">
-            <div className="flex min-h-11 items-center justify-between">
-              <h2 id="queued" className="section-title">
-                Queue{" "}
-                <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">
-                  {queue?.queue.length}
-                </span>
-              </h2>
-              <Link
-                to="/library"
-                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-primary px-4 text-sm text-primary-foreground hover:bg-primary/90"
-              >
-                <Plus aria-hidden className="size-4" /> Add photos
-              </Link>
-            </div>
-            <p className="sr-only">
-              The queue posts first. Drag a handle or focus it and use the arrow keys, Home or End.
-            </p>
-            {queueError && <p className="text-sm text-destructive">Couldn't save the queue. Try again.</p>}
-            {queue !== undefined && queue.queue.length === 0 && (
-              <p className="border-t py-4 text-sm text-muted-foreground">
-                Nothing queued. Slots pick from the pool.
+          {queue !== undefined && (
+            <section aria-labelledby="queued" className="flex flex-col gap-4">
+              <div className="flex min-h-11 items-center justify-between">
+                <h2 id="queued" className="section-title">
+                  Queue{" "}
+                  <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">
+                    {queue.queue.length}
+                  </span>
+                </h2>
+                {queue.pool.length > 0 ? (
+                  <a
+                    className="inline-flex min-h-11 items-center gap-1 rounded-full bg-primary px-4 text-sm text-primary-foreground hover:bg-primary/90"
+                    href="#pool"
+                  >
+                    <Plus aria-hidden className="size-4" />
+                    Add from pool
+                  </a>
+                ) : (
+                  <AddPhotos />
+                )}
+              </div>
+              <p className="sr-only">
+                The queue posts first. Drag a handle or focus it and use the arrow keys, Home or End.
               </p>
-            )}
-            {queue !== undefined && queue.queue.length > 0 && (
-              <QueueList
-                selects={queue.queue}
-                nextUp={nextUp}
-                onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
-                onRemove={(id) => {
-                  const removed = queue.queue.find((select) => select.id === id);
-                  changeQueue({
-                    queue: queue.queue.filter((select) => select.id !== id),
-                    pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
-                  });
-                }}
-              />
-            )}
-            {queue !== undefined && (
+              {queueError && <p className="text-sm text-destructive">Couldn't save the queue. Try again.</p>}
+              {queue.queue.length === 0 && (
+                <p className="border-t py-4 text-sm text-muted-foreground">
+                  {queue.pool.length === 0
+                    ? "Upload photos in Library to fill the pool."
+                    : "Nothing queued. Slots pick from the pool."}
+                </p>
+              )}
+              {queue.queue.length > 0 && (
+                <QueueList
+                  selects={queue.queue}
+                  nextUp={nextUp}
+                  onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
+                  onRemove={(id) => {
+                    const removed = queue.queue.find((select) => select.id === id);
+                    changeQueue({
+                      queue: queue.queue.filter((select) => select.id !== id),
+                      pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
+                    });
+                  }}
+                />
+              )}
               <Pool
                 pool={queue.pool}
                 onAdd={(select) =>
@@ -201,8 +211,8 @@ export function QueueScreen() {
                   })
                 }
               />
-            )}
-          </section>
+            </section>
+          )}
 
           {view !== undefined && view.history.length > 0 && (
             <section aria-labelledby="recent-slots" className="flex flex-col gap-3">
@@ -278,7 +288,11 @@ function Status({
 
   const notes: { text: string; alert?: boolean; link?: boolean }[] = [];
   if (view.paused) notes.push({ text: "Posting paused. Slots missed during a pause stay skipped." });
-  else if (view.nextSlotAt === null && view.upcoming.length > 0)
+  else if (
+    view.nextSlotAt === null &&
+    view.upcoming.length > 0 &&
+    !view.upcoming.some((run) => run.state === "posting")
+  )
     notes.push({ text: "No slot in the next day has anything to post." });
   if (view.dryRun) {
     notes.push({ text: "Dry run is on: each slot records a dry run, and the select stays where it was." });
@@ -348,14 +362,17 @@ function Status({
           </SheetContent>
         </Sheet>
       </div>
-      {view.poolSize === 0 && queued === 0 && (
-        <p className="text-sm">
-          Nothing to post.{" "}
-          <Link className="underline underline-offset-4" to="/library">
-            Add photos in Library
-          </Link>
-        </p>
-      )}
+      {view.poolSize === 0 &&
+        queued === 0 &&
+        view.upcoming.length === 0 &&
+        view.schedule.slots.length > 0 && (
+          <p className="text-sm">
+            Nothing to post.{" "}
+            <Link className="underline underline-offset-4" to="/library">
+              Add photos in Library
+            </Link>
+          </p>
+        )}
       {notes.map((note) => (
         <p
           key={note.text}
@@ -390,6 +407,7 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
   if (view.upcoming.length === 0) {
     return (
       <div className="flex min-h-60 flex-col justify-center gap-3 bg-muted p-7 md:min-h-96">
+        <img src="/favicon.svg" className="mb-2 size-14" alt="" />
         <h3 className="section-title">
           {view.schedule.slots.length === 0 ? "No slots yet" : "No slots in the next day"}
         </h3>
@@ -430,6 +448,7 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
     }
   };
 
+  const firstPrint = view.upcoming.findIndex((run) => run.state !== "skipped" && run.selectId !== null);
   return (
     <ul className="flex flex-col gap-8">
       {view.upcoming.map((run, index) => {
@@ -451,7 +470,7 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
             {run.selectId !== null && !skipped && (
               <div
                 className={
-                  index === 0
+                  index === firstPrint
                     ? "print flagged mx-auto w-[90%] max-w-[min(24rem,42svh)]"
                     : "print mx-auto w-48"
                 }
@@ -617,15 +636,29 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
   );
 }
 
-/** Selects in the pool, to add to the end of the queue. */
+function AddPhotos() {
+  return (
+    <Link
+      to="/library"
+      className="inline-flex min-h-11 items-center gap-1 rounded-full bg-secondary px-4 text-sm hover:bg-foreground/10"
+    >
+      <Plus aria-hidden className="size-4" />
+      Add photos
+    </Link>
+  );
+}
+
 function Pool({ pool, onAdd }: { pool: Select[]; onAdd: (select: Select) => void }) {
   if (pool.length === 0) return null;
   return (
     <section className="mt-5 flex flex-col gap-4" aria-labelledby="pool">
-      <h2 className="section-title" id="pool">
-        Pool{" "}
-        <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">{pool.length}</span>
-      </h2>
+      <div className="flex items-center justify-between">
+        <h2 className="section-title" id="pool" tabIndex={-1}>
+          Pool{" "}
+          <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">{pool.length}</span>
+        </h2>
+        <AddPhotos />
+      </div>
       <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
         {pool.map((select) => (
           <li key={select.id}>
@@ -642,7 +675,7 @@ function Pool({ pool, onAdd }: { pool: Select[]; onAdd: (select: Select) => void
                 loading="lazy"
                 src={`/api/selects/${select.id}/thumbnail`}
               />
-              <span className="absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-full bg-background/95 transition-transform group-hover:scale-110">
+              <span className="absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-full bg-background/95 transition-transform motion-safe:group-hover:scale-110">
                 <Plus aria-hidden className="size-4" />
               </span>
             </button>

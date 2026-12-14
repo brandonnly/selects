@@ -5,6 +5,7 @@ import { GallerySettings } from "@/components/gallery-settings";
 import { NotificationSettings } from "@/components/notification-settings";
 import { PrivacyZones } from "@/components/privacy-zones";
 import { PublishingSettings } from "@/components/publishing-settings";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Screen } from "./screen";
 
 type About =
@@ -44,31 +45,55 @@ export function SettingsScreen() {
 
   return (
     <Screen title="Settings">
-      <PublishingSettings />
-      <GallerySettings />
-      <NotificationSettings />
-      <section aria-labelledby="privacy-zones" className="flex flex-col gap-3">
-        <h2 id="privacy-zones" className="text-sm font-medium text-muted-foreground">
-          Privacy zones
-        </h2>
-        <PrivacyZones />
-      </section>
-      <BackupStatus />
-      <section aria-labelledby="about" className="flex flex-col gap-3">
-        <h2 id="about" className="text-sm font-medium text-muted-foreground">
-          About
-        </h2>
-        {about.state === "unreachable" ? (
-          <p className="text-sm text-destructive">Can't reach the server.</p>
-        ) : (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">Version</dt>
-            <dd data-testid="version">{about.state === "ready" ? about.version : "…"}</dd>
-            <dt className="text-muted-foreground">Database</dt>
-            <dd data-testid="database">{about.state === "ready" ? about.database : "…"}</dd>
-          </dl>
-        )}
-      </section>
+      <Tabs defaultValue="publish" className="preferences">
+        <TabsList aria-label="Settings" className="max-w-full flex-wrap">
+          <TabsTrigger value="publish" className="px-2">
+            Publishing
+          </TabsTrigger>
+          <TabsTrigger value="alerts" className="px-2">
+            Alerts
+          </TabsTrigger>
+          <TabsTrigger value="privacy" className="px-2">
+            Privacy
+          </TabsTrigger>
+          <TabsTrigger value="system" className="px-2">
+            System
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="publish" forceMount>
+          <PublishingSettings />
+          <GallerySettings />
+        </TabsContent>
+        <TabsContent value="alerts" forceMount>
+          <NotificationSettings />
+        </TabsContent>
+        <TabsContent value="privacy" forceMount>
+          <section aria-labelledby="privacy-zones" className="flex flex-col gap-3">
+            <h2 id="privacy-zones" className="section-title">
+              Privacy zones
+            </h2>
+            <PrivacyZones />
+          </section>
+        </TabsContent>
+        <TabsContent value="system" forceMount>
+          <BackupStatus />
+          <section aria-labelledby="about" className="flex flex-col gap-3">
+            <h2 id="about" className="section-title">
+              About
+            </h2>
+            {about.state === "unreachable" ? (
+              <p className="text-sm text-destructive">Can't reach the server.</p>
+            ) : (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">Version</dt>
+                <dd data-testid="version">{about.state === "ready" ? about.version : "…"}</dd>
+                <dt className="text-muted-foreground">Database</dt>
+                <dd data-testid="database">{about.state === "ready" ? about.database : "…"}</dd>
+              </dl>
+            )}
+          </section>
+        </TabsContent>
+      </Tabs>
     </Screen>
   );
 }

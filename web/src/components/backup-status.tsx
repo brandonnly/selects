@@ -29,12 +29,12 @@ export function BackupStatus() {
 
   return (
     <section aria-labelledby="backups" className="flex flex-col gap-3">
-      <h2 id="backups" className="text-sm font-medium text-muted-foreground">
+      <h2 id="backups" className="section-title">
         Backups
       </h2>
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {status !== undefined && (
-        <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
+        <div className="flex flex-col gap-2 text-sm">
           <p data-testid="last-backup">
             {status.lastAt === null ? "No copy yet." : `Last copy ${formatTime(status.lastAt)}.`}
           </p>

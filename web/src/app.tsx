@@ -74,13 +74,15 @@ export function App() {
             <nav aria-label="More screens" className="flex flex-col divide-y">
               {tools.map(({ path, label }) => (
                 <NavLink
-                  className="flex min-h-16 items-center justify-between font-serif text-3xl aria-[current=page]:underline"
+                  className="flex min-h-16 items-center justify-between font-serif text-3xl aria-[current=page]:before:mr-3 aria-[current=page]:before:h-2 aria-[current=page]:before:w-3 aria-[current=page]:before:bg-brand"
                   key={path}
                   to={path}
                   onClick={() => setOpen(false)}
                 >
                   {label}
-                  <span aria-hidden>↗</span>
+                  <span className="ml-auto" aria-hidden>
+                    ›
+                  </span>
                 </NavLink>
               ))}
             </nav>

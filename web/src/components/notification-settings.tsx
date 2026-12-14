@@ -57,16 +57,15 @@ export function NotificationSettings() {
 
   return (
     <section aria-labelledby="notifications" className="flex flex-col gap-3">
-      <h2 id="notifications" className="text-sm font-medium text-muted-foreground">
+      <h2 id="notifications" className="section-title">
         Notifications
       </h2>
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {view !== undefined && (
         <>
           {view.mode === "fake" && (
-            <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-              Fake mode: nothing leaves Selects. Notices are listed below as what would have been sent, and
-              Send test sends nothing. Set <code>INSTAGRAM_API=live</code> to send them.
+            <p className="text-sm text-muted-foreground">
+              In fake mode, even test notices stay here. Set <code>INSTAGRAM_API=live</code> to send them.
             </p>
           )}
           <EventsEditor
@@ -104,7 +103,7 @@ function EventsEditor({ saved, onSaved }: { saved: EventSettings; onSaved: (next
   return (
     <form
       aria-label="Events"
-      className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-card-foreground"
+      className="flex flex-col gap-3 text-sm"
       onSubmit={(event) => event.preventDefault()}
     >
       <p className="font-medium">Events</p>
@@ -114,16 +113,15 @@ function EventsEditor({ saved, onSaved }: { saved: EventSettings; onSaved: (next
             <Switch
               id={`notify-${event}`}
               checked={draft.events[event]}
-              onCheckedChange={(checked) => {
-                const on = checked;
+              onCheckedChange={(on) => {
                 setDraft((d) => ({ ...d, events: { ...d.events, [event]: on } }));
               }}
             />
             {EVENT_LABELS[event].label}
           </label>
-          <p className="pl-6 text-muted-foreground">{EVENT_LABELS[event].detail}</p>
+          <p className="text-muted-foreground">{EVENT_LABELS[event].detail}</p>
           {event === "pool" && (
-            <div className="flex flex-col gap-1 pl-6">
+            <div className="flex flex-col gap-1">
               <p className="flex flex-wrap items-center gap-2 text-muted-foreground">
                 Below
                 <input
@@ -316,8 +314,8 @@ function NtfyChannel({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <p className="font-medium">ntfy</p>
+    <div className="flex flex-col gap-3 text-sm">
+      <p className="eyebrow mt-4 border-t pt-5">ntfy</p>
       {channel !== null && !editing && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
           <dt className="text-muted-foreground">Server</dt>
@@ -443,8 +441,8 @@ function WebhookChannel({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <p className="font-medium">Webhook</p>
+    <div className="flex flex-col gap-3 text-sm">
+      <p className="eyebrow mt-4 border-t pt-5">Webhook</p>
       <p className="text-muted-foreground">
         The Selects server, not your browser, sends each notice to this URL as a JSON POST with its{" "}
         <code>event</code>, <code>title</code> and <code>message</code>. Redirects are not followed.
@@ -507,8 +505,8 @@ function WebhookChannel({
 function RecentNotices({ recent }: { recent: SentNotice[] }) {
   if (recent.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <p className="font-medium">Latest notices</p>
+    <div className="flex flex-col gap-2 text-sm">
+      <p className="eyebrow mt-4 border-t pt-5">Latest notices</p>
       <ul className="flex flex-col gap-3">
         {recent.slice(0, 5).map((notice) => (
           <li key={`${notice.at}-${notice.event}-${notice.title}`} className="flex flex-col gap-0.5">

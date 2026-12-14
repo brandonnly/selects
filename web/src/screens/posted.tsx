@@ -68,23 +68,35 @@ export function PostedScreen() {
   }, [pollMs, load]);
 
   return (
-    <Screen title="Posted">
+    <Screen
+      title="Posted"
+      actions={
+        loaded && loaded.dryRuns.length > 0 ? (
+          <a
+            className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+            href="#dry-runs"
+          >
+            Dry runs ({loaded.dryRuns.length}) ↓
+          </a>
+        ) : undefined
+      }
+    >
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {!loadError && galleryError && (
         <p className="text-sm text-destructive">Couldn't load where posts stand in the gallery.</p>
       )}
       <section aria-labelledby="posts" className="flex flex-col gap-3">
-        <h2 id="posts" className="text-sm font-medium text-muted-foreground">
+        <h2 id="posts" className="eyebrow text-muted-foreground">
           {loaded === undefined
             ? "Posts"
             : `${loaded.posts.length} ${loaded.posts.length === 1 ? "post" : "posts"}`}
         </h2>
         {loaded?.posts.length === 0 && (
-          <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          <p className="bg-muted px-6 py-16 text-center text-sm text-muted-foreground">
             Nothing posted yet. Open a select in the Library and choose Post now.
           </p>
         )}
-        <ul className="flex flex-col divide-y rounded-lg border bg-card text-card-foreground">
+        <ul className="flex flex-col divide-y border-t">
           {loaded?.posts.map((post) => (
             <PostRow
               key={post.id}
@@ -100,14 +112,14 @@ export function PostedScreen() {
       {loaded !== undefined && loaded.dryRuns.length > 0 && (
         <section aria-labelledby="dry-runs" className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <h2 id="dry-runs" className="text-sm font-medium text-muted-foreground">
+            <h2 id="dry-runs" className="section-title">
               Dry runs
             </h2>
             <p className="text-xs text-muted-foreground">
               What each post would have sent. Nothing was uploaded or posted. The latest 20 are kept.
             </p>
           </div>
-          <ul className="flex flex-col divide-y rounded-lg border bg-card text-card-foreground">
+          <ul className="flex flex-col divide-y border-t">
             {loaded.dryRuns.map((post) => (
               <DryRunRow key={post.id} post={post} />
             ))}
@@ -132,28 +144,26 @@ function PostRow({
   const { label, detail } = describePost(post);
   const [selectId] = post.selectIds;
   return (
-    <li className="flex gap-3 p-3">
+    <li className="grid grid-cols-[27%_1fr] items-start gap-4 py-5 md:grid-cols-[10rem_1fr] md:gap-10 md:py-7">
       <Thumbnail selectId={selectId} alt={post.altText} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <span
             className={cn(
-              "font-medium",
+              "section-title",
               (post.state === "failed" || post.state === "unconfirmed") && "text-destructive",
             )}
           >
             {label}
           </span>
-          <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
-            {post.mode === "fake" && (
-              <span className="rounded-sm bg-secondary px-1.5 py-0.5 font-medium text-secondary-foreground">
-                Fake mode
-              </span>
+          <span className="flex flex-wrap items-baseline gap-2 font-mono text-xs text-muted-foreground">
+            {post.mode === "fake" && post.state !== "published" && (
+              <span className="font-medium">Fake mode</span>
             )}
             {dateTime(post.publishedAt ?? post.createdAt)}
           </span>
         </div>
-        <p className="line-clamp-2 whitespace-pre-line break-words text-muted-foreground">{post.caption}</p>
+        <p className="whitespace-pre-line break-words leading-relaxed">{post.caption}</p>
         {detail && (
           <p
             className={cn(
@@ -171,7 +181,7 @@ function PostRow({
             href={post.permalink}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 self-start underline underline-offset-4"
+            className="inline-flex min-h-11 items-center gap-1 self-start underline underline-offset-4"
           >
             Open on Instagram
             <ExternalLink aria-hidden className="size-3.5" />
@@ -243,7 +253,7 @@ function GalleryState({
   };
 
   return (
-    <div className="mt-1 flex flex-col gap-2 border-t pt-2">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs">
           <span className="text-muted-foreground">Gallery: </span>
@@ -392,7 +402,7 @@ function Resolve({ post, onResolved }: { post: Post; onResolved: () => Promise<v
 function DryRunRow({ post }: { post: Post }) {
   const report = post.report;
   return (
-    <li className="flex flex-col gap-3 p-3 sm:flex-row">
+    <li className="flex flex-col items-start gap-6 py-5 sm:flex-row">
       <img
         src={`/api/posts/${encodeURIComponent(post.id)}/frame`}
         alt="The frame this dry run rendered"
@@ -445,14 +455,14 @@ function DryRunRow({ post }: { post: Post }) {
 
 function Thumbnail({ selectId, alt }: { selectId: string | undefined; alt: string }) {
   if (selectId === undefined) {
-    return <div aria-hidden className="size-16 shrink-0 rounded-sm bg-muted" />;
+    return <div aria-hidden className="aspect-[4/5] w-full bg-muted" />;
   }
   return (
     <img
       src={`/api/selects/${encodeURIComponent(selectId)}/thumbnail`}
       alt={alt}
       loading="lazy"
-      className="size-16 shrink-0 rounded-sm bg-muted object-cover"
+      className="aspect-[4/5] w-full bg-muted object-cover"
     />
   );
 }
