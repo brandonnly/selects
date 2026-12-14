@@ -2,6 +2,7 @@ import type { CaptureEdits, CaptureView, Withheld } from "@selects/server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { type Draft, draftOf, type EditField, editsFrom } from "@/lib/capture-edits";
 import { cn } from "@/lib/utils";
 
@@ -293,12 +294,10 @@ export function CaptureEditor({ selectId, onSaved }: { selectId: string; onSaved
         </h3>
         <p className="text-sm text-muted-foreground">{WITHHELD[status]}</p>
         <label className={cn("flex items-center gap-2 text-sm", !hasCoordinates && !hidden && "opacity-50")}>
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
+          <Switch
             checked={hidden}
             disabled={!hasCoordinates && !hidden}
-            onChange={(event) => setHidden(event.currentTarget.checked)}
+            onCheckedChange={(checked) => setHidden(checked)}
           />
           Hide this select's location
         </label>

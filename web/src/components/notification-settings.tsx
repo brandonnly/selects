@@ -2,6 +2,7 @@ import type { NotificationsView, NotifyEvent, SentNotice } from "@selects/server
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn, useAutosave } from "@/lib/autosave";
 import {
   type EventSettings,
@@ -110,14 +111,12 @@ function EventsEditor({ saved, onSaved }: { saved: EventSettings; onSaved: (next
       {(Object.keys(EVENT_LABELS) as NotifyEvent[]).map((event) => (
         <div key={event} className="flex flex-col gap-1">
           <label className="flex items-center gap-2 font-medium">
-            <input
-              type="checkbox"
+            <Switch
               checked={draft.events[event]}
-              onChange={(change) => {
-                const on = change.currentTarget.checked;
+              onCheckedChange={(checked) => {
+                const on = checked;
                 setDraft((d) => ({ ...d, events: { ...d.events, [event]: on } }));
               }}
-              className="size-4 accent-primary"
             />
             {EVENT_LABELS[event].label}
           </label>

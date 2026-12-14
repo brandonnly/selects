@@ -1,6 +1,7 @@
 import type { FontOverride, FrameField, FrameSettings, Select } from "@selects/server";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "@/api";
+import { Switch } from "@/components/ui/switch";
 import { useAutosave, useSettled } from "@/lib/autosave";
 import { previewUrl } from "@/lib/frame";
 import { cn } from "@/lib/utils";
@@ -156,12 +157,10 @@ export function FrameScreen() {
               <legend className="mb-2 font-medium">Show</legend>
               {(Object.keys(FIELD_LABELS) as FrameField[]).map((field) => (
                 <label key={field} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-primary"
+                  <Switch
                     checked={settings.fields[field]}
-                    onChange={(event) =>
-                      change({ fields: { ...settings.fields, [field]: event.currentTarget.checked } })
+                    onCheckedChange={(checked) =>
+                      change({ fields: { ...settings.fields, [field]: checked } })
                     }
                   />
                   {FIELD_LABELS[field]}

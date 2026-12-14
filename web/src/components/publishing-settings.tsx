@@ -2,6 +2,7 @@ import type { AccountView } from "@selects/server";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn } from "@/lib/autosave";
 
 type Publishing = {
@@ -306,12 +307,10 @@ function DryRun({ value, onChange }: { value: boolean; onChange: (value: boolean
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
       <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
+        <Switch
           checked={value}
           disabled={state === "saving"}
-          onChange={(event) => change(event.currentTarget.checked)}
-          className="size-4 accent-primary"
+          onCheckedChange={(checked) => change(checked)}
         />
         Dry run
       </label>

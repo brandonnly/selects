@@ -7,6 +7,7 @@ import { PickRulesEditor } from "@/components/pick-rules";
 import { QueueList } from "@/components/queue-list";
 import { ScheduleEditor } from "@/components/schedule-editor";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { describeRun, move, slotTime } from "@/lib/schedule";
@@ -308,12 +309,10 @@ function Status({
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-card-foreground">
       <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
+        <Switch
           checked={view.paused}
           disabled={state === "saving"}
-          onChange={(event) => setPaused(event.currentTarget.checked)}
-          className="size-4 accent-primary"
+          onCheckedChange={(checked) => setPaused(checked)}
         />
         Pause posting
       </label>

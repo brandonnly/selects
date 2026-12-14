@@ -5,6 +5,7 @@ import { api } from "@/api";
 import { LibraryMap } from "@/components/library-map";
 import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { ACCEPTED_FILES, eachLimited, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -139,12 +140,7 @@ export function LibraryScreen() {
           }}
         />
         <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={alreadyPosted}
-            onChange={(event) => setAlreadyPosted(event.currentTarget.checked)}
-          />
+          <Switch checked={alreadyPosted} onCheckedChange={(checked) => setAlreadyPosted(checked)} />
           Mark new uploads as already posted
         </label>
         {scan.state === "done" && (

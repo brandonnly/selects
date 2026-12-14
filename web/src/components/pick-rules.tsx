@@ -1,6 +1,7 @@
 import type { PickRules } from "@selects/server";
 import { useMemo, useState } from "react";
 import { api } from "@/api";
+import { Switch } from "@/components/ui/switch";
 import { useAutosave } from "@/lib/autosave";
 import { type Freshness, track } from "@/lib/freshness";
 import { LIMITS, type PickRulesDraft, parsePickRules, toRulesDraft } from "@/lib/schedule";
@@ -77,14 +78,12 @@ export function PickRulesEditor({
       </p>
       <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
         <label className="flex items-center gap-2 font-medium">
-          <input
-            type="checkbox"
+          <Switch
             checked={draft.captureDay.on}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
+            onCheckedChange={(checked) => {
+              const on = checked;
               setDraft((d) => ({ ...d, captureDay: { ...d.captureDay, on } }));
             }}
-            className="size-4 accent-primary"
           />
           Spacing by capture day
         </label>
@@ -104,14 +103,12 @@ export function PickRulesEditor({
       </div>
       <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
         <label className="flex items-center gap-2 font-medium">
-          <input
-            type="checkbox"
+          <Switch
             checked={draft.place.on}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
+            onCheckedChange={(checked) => {
+              const on = checked;
               setDraft((d) => ({ ...d, place: { ...d.place, on } }));
             }}
-            className="size-4 accent-primary"
           />
           Spacing by place
         </label>

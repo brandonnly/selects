@@ -1,11 +1,23 @@
 import type { ReactNode } from "react";
 
-/** The frame every screen shares: its title, in the page and the browser tab. */
-export function Screen({ title, children }: { title: string; children?: ReactNode }) {
+export function Screen({
+  title,
+  children,
+  actions,
+  hideTitle,
+}: {
+  title: string;
+  children?: ReactNode;
+  actions?: ReactNode;
+  hideTitle?: boolean;
+}) {
   return (
-    <section className="mx-auto flex max-w-3xl flex-col gap-6">
+    <section className="screen">
       <title>{`${title} · Selects`}</title>
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <div className={hideTitle ? "sr-only" : "flex flex-wrap items-center justify-between gap-3"}>
+        <h1 className="display">{title}</h1>
+        {actions}
+      </div>
       {children}
     </section>
   );

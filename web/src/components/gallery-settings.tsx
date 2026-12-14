@@ -1,6 +1,7 @@
 import type { GalleryView } from "@selects/server";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn } from "@/lib/autosave";
 import { gallerySwitch } from "@/lib/gallery";
 
@@ -50,13 +51,11 @@ export function GallerySettings() {
       {gallery !== undefined && toggle !== undefined && (
         <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
           <label className="flex items-center gap-2 font-medium">
-            <input
-              type="checkbox"
+            <Switch
               checked={toggle.checked}
               disabled={state === "saving" || toggle.disabled}
               aria-describedby={gallery.availability.available ? undefined : "gallery-unavailable"}
-              onChange={(event) => change(event.currentTarget.checked)}
-              className="size-4 accent-primary"
+              onCheckedChange={(checked) => change(checked)}
             />
             Gallery output
           </label>
