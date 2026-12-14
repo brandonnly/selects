@@ -37,7 +37,7 @@ export function LibraryMap({
       image.src = `/api/selects/${encodeURIComponent(select.id)}/thumbnail`;
       image.alt = "";
       const marker = L.marker([select.latitude, select.longitude], {
-        icon: L.divIcon({ className: "selects-pin", html: image, iconSize: [40, 40] }),
+        icon: L.divIcon({ className: "selects-pin", html: image, iconSize: [44, 44] }),
         title: select.fileName,
         alt: select.fileName,
         keyboard: true,

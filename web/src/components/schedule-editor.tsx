@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type SaveState, useAutosave } from "@/lib/autosave";
 import { type Freshness, track } from "@/lib/freshness";
 import {
@@ -82,10 +83,7 @@ export function ScheduleEditor({
           const errors = parsed.errors.slots[slot.id] ?? {};
           const spread = /^\d+$/.test(slot.spreadText.trim()) ? Number(slot.spreadText.trim()) : 0;
           return (
-            <li
-              key={slot.id}
-              className="flex flex-col gap-3 rounded-lg border bg-card p-3 text-sm text-card-foreground"
-            >
+            <li key={slot.id} className="flex flex-col gap-3 border-b pb-5 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">Slot {index + 1}</span>
                 <Button
@@ -105,7 +103,7 @@ export function ScheduleEditor({
               </div>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-muted-foreground">Days</legend>
-                <div className="grid grid-cols-7 gap-1">
+                <div className="grid grid-cols-7 gap-0.5">
                   {WEEKDAYS.map(({ day, short, long }) => {
                     const on = slot.days.includes(day);
                     return (
@@ -120,7 +118,7 @@ export function ScheduleEditor({
                           })
                         }
                         className={cn(
-                          "h-10 rounded-md border text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                          "h-11 rounded-full border text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                           on
                             ? "border-primary bg-primary text-primary-foreground"
                             : "bg-background text-muted-foreground",
@@ -206,24 +204,26 @@ export function ScheduleEditor({
         Add slot
       </Button>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Timezone</span>
-          <select
+      <div className="grid gap-4">
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <label htmlFor="timezone" className="font-medium">
+            Timezone
+          </label>
+          <Select
             value={draft.timeZone}
-            onChange={(event) => {
-              const timeZone = event.currentTarget.value;
-              setDraft((current) => ({ ...current, timeZone }));
-            }}
-            className="h-10 rounded-md border bg-background px-3 text-base md:text-sm"
+            onValueChange={(timeZone) => setDraft((current) => ({ ...current, timeZone }))}
           >
-            {(zones.includes(draft.timeZone) ? zones : [draft.timeZone, ...zones]).map((zone) => (
-              <option key={zone} value={zone}>
-                {zone.replaceAll("_", " ")}
-              </option>
-            ))}
-          </select>
-          <span className="text-xs text-muted-foreground">Slot times are in this timezone.</span>
+            <SelectTrigger id="timezone">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(zones.includes(draft.timeZone) ? zones : [draft.timeZone, ...zones]).map((zone) => (
+                <SelectItem key={zone} value={zone}>
+                  {zone.replaceAll("_", " ")}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {device !== draft.timeZone && (
             <Button
               variant="ghost"
@@ -234,7 +234,7 @@ export function ScheduleEditor({
               Use this device's: {device.replaceAll("_", " ")}
             </Button>
           )}
-        </label>
+        </div>
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium">Grace period</span>
           <span className="flex items-center gap-2">

@@ -59,7 +59,7 @@
   background: color-mix(in srgb, var(--card) 85%, transparent);
   color: var(--muted-foreground);
 }
-.selects-map .leaflet-control-attribution a {
+:where(.selects-map .leaflet-control-attribution) a {
   color: var(--foreground);
 }
 :where(.selects-map .leaflet-bar) a {
@@ -276,8 +276,8 @@ main.page {
   content: "";
   position: absolute;
   top: 8%;
-  right: -0.6rem;
-  width: 1.8rem;
+  right: -0.75rem;
+  width: 1.25rem;
   height: 1rem;
   background: var(--brand);
 }
@@ -289,4 +289,10 @@ main.page {
     transition-duration: 0.01ms;
     scroll-behavior: auto;
   }
+}
+.editor-sheet {
+  width: min(100%, 32rem);
+  max-width: 100%;
+  overflow-y: auto;
+  padding: calc(1.25rem + env(safe-area-inset-top)) 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
 }

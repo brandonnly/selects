@@ -50,8 +50,9 @@ export function GallerySettings() {
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {gallery !== undefined && toggle !== undefined && (
         <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-          <label className="flex items-center gap-2 font-medium">
+          <label htmlFor="toggle-gallery-settings" className="flex items-center gap-2 font-medium">
             <Switch
+              id="toggle-gallery-settings"
               checked={toggle.checked}
               disabled={state === "saving" || toggle.disabled}
               aria-describedby={gallery.availability.available ? undefined : "gallery-unavailable"}

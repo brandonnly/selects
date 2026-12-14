@@ -1,20 +1,27 @@
 import type { Select } from "@selects/server";
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/api";
 import { PostNow } from "@/components/post-now";
 import { SelectCaption } from "@/components/select-caption";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { CaptureEditor } from "./capture-editor";
 
 /** The frame preview's width: sharp in the dialog, quick to render. */
 const PREVIEW_WIDTH = 720;
 
-/**
- * A select in a dialog: its frame as it would post, then one section per thing to change about
- * it, and a way to delete it. A new per-select editor is one more `DetailsSection`.
- */
 export function SelectDetails({
   select,
   onClose,
@@ -27,21 +34,12 @@ export function SelectDetails({
   /** Called when something about the select was saved. */
   onChanged: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(false);
   /** Bumped by each save, so the frame preview renders again. */
   const [version, setVersion] = useState(0);
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (element === null) return;
-    if (select !== undefined && !element.open) element.showModal();
-    if (select === undefined && element.open) element.close();
-    setConfirming(false);
-    setError(false);
-  }, [select]);
 
   // The select on show now, so an answer that arrives after the dialog moved on is ignored.
   const shown = useRef(select?.id);
@@ -60,8 +58,10 @@ export function SelectDetails({
       .finally(() => setDeleting(false));
     if (shown.current !== id) return;
     // A 404 means it was deleted elsewhere in the meantime, which is the same outcome.
-    if (!failed || failed.status === 404) onDeleted();
-    else setError(true);
+    if (!failed || failed.status === 404) {
+      setConfirming(false);
+      onDeleted();
+    } else setError(true);
   };
 
   const changed = () => {
@@ -70,89 +70,115 @@ export function SelectDetails({
   };
 
   return (
-    <dialog
-      ref={dialog}
-      onClose={onClose}
-      aria-labelledby="select-details-title"
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border bg-card p-0 text-card-foreground backdrop:bg-background/80 md:max-w-4xl"
+    <Sheet
+      open={select !== undefined}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
     >
-      {select !== undefined && (
-        <div className="flex max-h-[calc(100dvh-4rem)] flex-col overflow-y-auto">
-          <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
-            <h2 id="select-details-title" className="min-w-0 truncate font-medium">
+      {select && (
+        <SheetContent
+          aria-describedby={undefined}
+          showCloseButton={false}
+          onOpenAutoFocus={() => {
+            if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            opener.current?.focus({ preventScroll: true });
+          }}
+          className="w-full gap-0 pt-[env(safe-area-inset-top)] sm:max-w-4xl"
+        >
+          <div className="flex items-center justify-between gap-3 border-b px-5 py-2">
+            <SheetTitle className="min-w-0 truncate font-mono text-sm font-normal">
               {select.fileName}
-            </h2>
-            <Button variant="ghost" size="sm" aria-label="Close" onClick={onClose} className="-mr-2">
-              <X aria-hidden className="size-4" />
-            </Button>
+            </SheetTitle>
+            <SheetClose asChild>
+              <Button aria-label="Close" variant="ghost" className="-mr-2 size-11 p-0">
+                <X aria-hidden className="size-5" />
+              </Button>
+            </SheetClose>
           </div>
-          <div className="md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <div className="bg-muted md:sticky md:top-0 md:self-start">
-              <FramePreview selectId={select.id} version={version} alt={`${select.fileName} on its frame`} />
-            </div>
-            <div className="flex flex-col divide-y">
-              {select.alreadyPosted && (
-                <p className="px-4 py-3 text-sm text-muted-foreground">
-                  Marked as already posted: never picked for a post.
-                </p>
-              )}
-              {!select.alreadyPosted && (
-                <DetailsSection title="Post">
-                  <PostNow key={select.id} select={select} refresh={version} onPosted={onChanged} />
-                </DetailsSection>
-              )}
-              <DetailsSection title="Capture data">
-                <CaptureEditor key={select.id} selectId={select.id} onSaved={changed} />
-              </DetailsSection>
-              <div className="p-4 [&>section]:border-t-0 [&>section]:pt-0">
-                <SelectCaption key={select.id} selectId={select.id} refresh={version} />
+          <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(2rem+env(safe-area-inset-bottom))] md:grid md:grid-cols-[.9fr_1fr]">
+            <div className="bg-muted p-6 md:sticky md:top-0 md:grid md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:place-items-center md:self-start">
+              <div className="print mx-auto w-full max-w-[min(36svh,21rem)] md:max-w-[min(64svh,24rem)]">
+                <FramePreview
+                  selectId={select.id}
+                  version={version}
+                  alt={`${select.fileName} on its frame`}
+                />
               </div>
-              <DetailsSection title="File">
-                <p className="text-xs text-muted-foreground">
-                  {select.width} × {select.height} · {select.format.toUpperCase()} ·{" "}
-                  {formatBytes(select.bytes)}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {confirming ? (
-                    <>
-                      <Button variant="destructive" onClick={remove} disabled={deleting}>
-                        {deleting ? "Deleting…" : "Delete for good"}
-                      </Button>
-                      <Button variant="ghost" onClick={() => setConfirming(false)} disabled={deleting}>
-                        Keep
-                      </Button>
-                    </>
-                  ) : (
-                    <Button variant="destructive" onClick={() => setConfirming(true)}>
-                      Delete
-                    </Button>
-                  )}
-                </div>
-                {confirming && (
-                  <p className="text-xs text-muted-foreground">
-                    Deletes the original and its thumbnail. The same file can't be added again.
+            </div>
+            <div className="flex min-w-0 flex-col gap-5 px-5 pt-5 md:px-7 md:pt-8">
+              {select.alreadyPosted ? (
+                <p className="text-sm text-muted-foreground">Already posted. Excluded from future picks.</p>
+              ) : (
+                <PostNow key={select.id} select={select} refresh={version} onPosted={onChanged} />
+              )}
+              <Tabs defaultValue="capture">
+                <TabsList className="mb-5 w-full" aria-label="Select details">
+                  <TabsTrigger className="px-2" value="capture">
+                    Capture data
+                  </TabsTrigger>
+                  <TabsTrigger className="px-2" value="caption">
+                    Caption
+                  </TabsTrigger>
+                  <TabsTrigger className="px-2" value="file">
+                    File
+                  </TabsTrigger>
+                </TabsList>
+                <TabsContent value="capture" forceMount className="data-[state=inactive]:hidden">
+                  <CaptureEditor key={select.id} selectId={select.id} onSaved={changed} />
+                </TabsContent>
+                <TabsContent value="caption" forceMount className="data-[state=inactive]:hidden">
+                  <SelectCaption key={select.id} selectId={select.id} refresh={version} />
+                </TabsContent>
+                <TabsContent value="file" className="flex flex-col items-start gap-5">
+                  <p className="font-mono text-sm">
+                    {select.width} × {select.height} · {select.format.toUpperCase()} ·{" "}
+                    {formatBytes(select.bytes)}
                   </p>
-                )}
-                {error && <p className="text-sm text-destructive">Couldn't delete it. Try again.</p>}
-              </DetailsSection>
+                  <Dialog
+                    open={confirming}
+                    onOpenChange={(value) => {
+                      setConfirming(value);
+                      setError(false);
+                    }}
+                  >
+                    <DialogTrigger asChild>
+                      <Button variant="destructive" className="-ml-5">
+                        Delete
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent showCloseButton={false}>
+                      <DialogTitle className="section-title">Delete this select?</DialogTitle>
+                      <DialogDescription>
+                        Deletes the original and its thumbnail. The same file can't be added again.
+                      </DialogDescription>
+                      {error && (
+                        <p role="alert" className="text-sm text-destructive">
+                          Couldn't delete it. Try again.
+                        </p>
+                      )}
+                      <DialogFooter>
+                        <DialogClose asChild>
+                          <Button variant="outline" disabled={deleting}>
+                            Keep
+                          </Button>
+                        </DialogClose>
+                        <Button variant="destructive" onClick={remove} disabled={deleting}>
+                          {deleting ? "Deleting…" : "Delete for good"}
+                        </Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                </TabsContent>
+              </Tabs>
             </div>
           </div>
-        </div>
+        </SheetContent>
       )}
-    </dialog>
-  );
-}
-
-/** One part of the select details: a heading and what goes under it. */
-export function DetailsSection({ title, children }: { title: string; children: ReactNode }) {
-  const id = `details-${title.toLowerCase().replace(/\W+/g, "-")}`;
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-4 p-4">
-      <h3 id={id} className="text-sm font-medium text-muted-foreground">
-        {title}
-      </h3>
-      {children}
-    </section>
+    </Sheet>
   );
 }
 
@@ -160,7 +186,7 @@ export function DetailsSection({ title, children }: { title: string; children: R
  * The select's frame, rendered by the server as it would post: edits applied and locations
  * withheld. A new render loads behind the one on show, so the preview never blanks.
  */
-function FramePreview({ selectId, version, alt }: { selectId: string; version: number; alt: string }) {
+export function FramePreview({ selectId, version, alt }: { selectId: string; version: number; alt: string }) {
   const url = `/api/selects/${encodeURIComponent(selectId)}/frame?width=${PREVIEW_WIDTH}&v=${version}`;
   const [shown, setShown] = useState<string | undefined>();
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");

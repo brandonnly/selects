@@ -76,9 +76,10 @@ export function PickRulesEditor({
         For picks from the pool. Queued selects ignore them. A rule that would leave nothing to pick is
         relaxed: spacing by place first, then spacing by capture day.
       </p>
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
-        <label className="flex items-center gap-2 font-medium">
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <label htmlFor="by-day" className="flex items-center gap-2 font-medium">
           <Switch
+            id="by-day"
             checked={draft.captureDay.on}
             onCheckedChange={(checked) => {
               const on = checked;
@@ -101,9 +102,10 @@ export function PickRulesEditor({
         </p>
         {fieldError(errors.captureDayPosts, "capture-day-posts-error", "Posts")}
       </div>
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
-        <label className="flex items-center gap-2 font-medium">
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <label htmlFor="by-place" className="flex items-center gap-2 font-medium">
           <Switch
+            id="by-place"
             checked={draft.place.on}
             onCheckedChange={(checked) => {
               const on = checked;
@@ -139,7 +141,7 @@ export function PickRulesEditor({
           Uses every select's location, hidden or not, only to choose. It never publishes one.
         </p>
       </div>
-      <fieldset className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
+      <fieldset className="flex flex-col gap-2 border-t pt-4">
         <legend className="sr-only">Order</legend>
         <span className="font-medium">Order</span>
         <div className="flex flex-wrap gap-x-4 gap-y-2">

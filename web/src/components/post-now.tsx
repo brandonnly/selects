@@ -125,14 +125,7 @@ export function PostNow({
 
   switch (state.step) {
     case "idle":
-      return (
-        <div className="flex flex-col gap-2">
-          <Button variant="outline" onClick={review} className="self-start">
-            Post now…
-          </Button>
-          <p className="text-xs text-muted-foreground">Shows what will go out before anything is sent.</p>
-        </div>
-      );
+      return <Button onClick={review}>Post now…</Button>;
     case "loading":
       return <p className="text-sm text-muted-foreground">Getting the post ready…</p>;
     case "failed":
@@ -191,7 +184,7 @@ function Confirm({
     heading.current?.focus();
   }, []);
   return (
-    <section aria-label="Confirm the post" className="flex flex-col gap-4 rounded-md border p-3">
+    <section aria-label="Confirm the post" className="flex flex-col gap-4 border-b pb-4">
       <p ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
         {preview.dryRun
           ? "Dry run is on: this is rendered and recorded, and nothing is uploaded or posted."

@@ -6,6 +6,7 @@ import { LibraryMap } from "@/components/library-map";
 import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ACCEPTED_FILES, eachLimited, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -114,18 +115,16 @@ export function LibraryScreen() {
   const finished = uploads.filter((item) => item.state === "done");
 
   return (
-    <Screen title="Library">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => fileInput.current?.click()}>
-            <Upload aria-hidden className="size-4" />
-            Upload photos
-          </Button>
-          <Button variant="outline" onClick={scanInbox} disabled={scan.state === "scanning"}>
-            <FolderInput aria-hidden className="size-4" />
-            {scan.state === "scanning" ? "Scanning…" : "Scan inbox"}
-          </Button>
-        </div>
+    <Screen
+      title="Library"
+      actions={
+        <Button onClick={() => fileInput.current?.click()}>
+          <Upload aria-hidden className="size-4" />
+          Upload photos
+        </Button>
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-y py-1">
         <input
           ref={fileInput}
           type="file"
@@ -139,10 +138,26 @@ export function LibraryScreen() {
             if (files.length > 0) void startUploads(files);
           }}
         />
-        <label className="flex items-center gap-2 text-sm">
-          <Switch checked={alreadyPosted} onCheckedChange={(checked) => setAlreadyPosted(checked)} />
-          Mark new uploads as already posted
+        <label htmlFor="toggle-library" className="flex items-center gap-3 text-sm">
+          <Switch
+            id="toggle-library"
+            checked={alreadyPosted}
+            onCheckedChange={(checked) => setAlreadyPosted(checked)}
+          />
+          <span>
+            <span className="sr-only">Mark new uploads as </span>Already posted
+          </span>
         </label>
+        <Button
+          variant="ghost"
+          className="-mr-3"
+          size="sm"
+          onClick={scanInbox}
+          disabled={scan.state === "scanning"}
+        >
+          <FolderInput aria-hidden className="size-4" />
+          {scan.state === "scanning" ? "Scanning…" : "Scan inbox"}
+        </Button>
         {scan.state === "done" && (
           <p role="status" className="text-sm text-muted-foreground">
             {scan.message}
@@ -162,7 +177,7 @@ export function LibraryScreen() {
               </Button>
             )}
           </div>
-          <ul className="flex flex-col divide-y rounded-lg border bg-card">
+          <ul className="flex flex-col divide-y border-t">
             {uploads.map((item) => (
               <UploadRow key={item.key} item={item} />
             ))}
@@ -172,10 +187,10 @@ export function LibraryScreen() {
 
       {rejections.length > 0 && (
         <section aria-labelledby="rejected" className="flex flex-col gap-2">
-          <h2 id="rejected" className="text-sm font-medium text-muted-foreground">
+          <h2 id="rejected" className="section-title text-destructive">
             Not added
           </h2>
-          <ul className="flex flex-col divide-y rounded-lg border bg-card">
+          <ul className="flex flex-col divide-y border-t">
             {rejections.map((rejection) => (
               <RejectionRow key={rejection.id} rejection={rejection} onChange={refresh} />
             ))}
@@ -183,56 +198,71 @@ export function LibraryScreen() {
         </section>
       )}
 
-      <section aria-labelledby="selects" className="flex flex-col gap-2">
+      <Tabs
+        className="flex min-w-0 flex-col gap-3"
+        value={view}
+        onValueChange={(value) => setView(value === "map" ? "map" : "grid")}
+      >
         <div className="flex items-center justify-between gap-3">
-          <h2 id="selects" className="text-sm font-medium text-muted-foreground">
+          <h2 id="selects" className="eyebrow">
             {selects === undefined
               ? "Selects"
               : `${selects.length} ${selects.length === 1 ? "select" : "selects"}`}
           </h2>
-          <ViewSwitch value={view} onChange={setView} />
+          <TabsList aria-label="Show selects as">
+            <TabsTrigger value="grid">
+              <LayoutGrid aria-hidden className="size-4" />
+              Grid
+            </TabsTrigger>
+            <TabsTrigger value="map">
+              <MapIcon aria-hidden className="size-4" />
+              Map
+            </TabsTrigger>
+          </TabsList>
         </div>
         {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
         {selects?.length === 0 && (
-          <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          <p className="bg-muted px-6 py-16 text-center text-sm text-muted-foreground">
             No selects yet. Upload photos, or drop them in the <code>inbox</code> folder of the data folder.
           </p>
         )}
-        {view === "map" && selects !== undefined && selects.length > 0 && (
-          <LibraryMap selects={selects} zones={zones} onOpen={setOpen} />
-        )}
-        <ul
-          className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4", view === "map" && "hidden")}
-        >
-          {selects?.map((select) => (
-            <li key={select.id}>
-              <button
-                type="button"
-                onClick={() => setOpen(select)}
-                className="group relative block aspect-square w-full overflow-hidden rounded-md bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                <img
-                  src={`/api/selects/${select.id}/thumbnail`}
-                  alt={select.fileName}
-                  loading="lazy"
-                  className="size-full object-cover transition-opacity group-hover:opacity-90"
-                />
-                {(select.alreadyPosted || select.post !== null) && (
-                  <span className="absolute bottom-1.5 left-1.5 rounded-sm bg-background/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                    {select.alreadyPosted
-                      ? "Already posted"
-                      : select.post === "published"
-                        ? "Posted"
-                        : select.post === "unconfirmed"
-                          ? "Needs checking"
-                          : "Posting"}
-                  </span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+        <TabsContent value="map">
+          {selects !== undefined && selects.length > 0 && (
+            <LibraryMap selects={selects} zones={zones} onOpen={setOpen} />
+          )}
+        </TabsContent>
+        <TabsContent value="grid" forceMount className="data-[state=inactive]:hidden">
+          <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-5 lg:gap-2">
+            {selects?.map((select) => (
+              <li key={select.id}>
+                <button
+                  type="button"
+                  onClick={() => setOpen(select)}
+                  className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <img
+                    src={`/api/selects/${select.id}/thumbnail`}
+                    alt={select.fileName}
+                    loading="lazy"
+                    className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
+                  />
+                  {(select.alreadyPosted || select.post !== null) && (
+                    <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] bg-background/95 px-1 py-0.5 text-[11px] font-medium text-foreground">
+                      {select.alreadyPosted
+                        ? "Already posted"
+                        : select.post === "published"
+                          ? "Posted"
+                          : select.post === "unconfirmed"
+                            ? "Needs checking"
+                            : "Posting"}
+                    </span>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </TabsContent>
+      </Tabs>
 
       <SelectDetails
         select={open}
@@ -244,40 +274,6 @@ export function LibraryScreen() {
         onChanged={() => void refresh()}
       />
     </Screen>
-  );
-}
-
-/** Grid or map, as a pair of toggle buttons. */
-function ViewSwitch({
-  value,
-  onChange,
-}: {
-  value: "grid" | "map";
-  onChange: (view: "grid" | "map") => void;
-}) {
-  const options = [
-    { view: "grid", label: "Grid", icon: LayoutGrid },
-    { view: "map", label: "Map", icon: MapIcon },
-  ] as const;
-  return (
-    <fieldset className="flex rounded-md border bg-card p-0.5">
-      <legend className="sr-only">Show selects as</legend>
-      {options.map(({ view, label, icon: Icon }) => (
-        <button
-          key={view}
-          type="button"
-          aria-pressed={value === view}
-          onClick={() => onChange(view)}
-          className={cn(
-            "flex h-8 items-center gap-1.5 rounded-sm px-2.5 text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring",
-            value === view && "bg-secondary text-secondary-foreground",
-          )}
-        >
-          <Icon aria-hidden className="size-4" />
-          {label}
-        </button>
-      ))}
-    </fieldset>
   );
 }
 

@@ -156,8 +156,9 @@ export function FrameScreen() {
             <fieldset className="flex flex-col gap-2 text-sm">
               <legend className="mb-2 font-medium">Show</legend>
               {(Object.keys(FIELD_LABELS) as FrameField[]).map((field) => (
-                <label key={field} className="flex items-center gap-2">
+                <label htmlFor={`frame-${field}`} key={field} className="flex items-center gap-2">
                   <Switch
+                    id={`frame-${field}`}
                     checked={settings.fields[field]}
                     onCheckedChange={(checked) =>
                       change({ fields: { ...settings.fields, [field]: checked } })

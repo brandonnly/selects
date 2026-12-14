@@ -306,8 +306,9 @@ function DryRun({ value, onChange }: { value: boolean; onChange: (value: boolean
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <label className="flex items-center gap-2 font-medium">
+      <label htmlFor="toggle-publishing-settings" className="flex items-center gap-2 font-medium">
         <Switch
+          id="toggle-publishing-settings"
           checked={value}
           disabled={state === "saving"}
           onCheckedChange={(checked) => change(checked)}

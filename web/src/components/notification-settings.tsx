@@ -110,8 +110,9 @@ function EventsEditor({ saved, onSaved }: { saved: EventSettings; onSaved: (next
       <p className="font-medium">Events</p>
       {(Object.keys(EVENT_LABELS) as NotifyEvent[]).map((event) => (
         <div key={event} className="flex flex-col gap-1">
-          <label className="flex items-center gap-2 font-medium">
+          <label htmlFor={`notify-${event}`} className="flex items-center gap-2 font-medium">
             <Switch
+              id={`notify-${event}`}
               checked={draft.events[event]}
               onCheckedChange={(checked) => {
                 const on = checked;
