@@ -1,6 +1,7 @@
 import type { Run, Select } from "@selects/server";
 import { CalendarDays, Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { api } from "@/api";
 import { FramePreview } from "@/components/frame-preview";
@@ -309,6 +310,8 @@ function Status({
     });
   }
 
+  const [editors] = useState(() => document.createElement("div"));
+
   return (
     <>
       <div className="flex items-center justify-between">
@@ -347,20 +350,24 @@ function Status({
                 </p>
               )}
             </div>
-            <Tabs defaultValue="schedule">
-              <TabsList aria-label="Posting settings">
-                <TabsTrigger value="schedule">Schedule</TabsTrigger>
-                <TabsTrigger value="rules">Pick rules</TabsTrigger>
-              </TabsList>
-              <TabsContent value="schedule" forceMount className="mt-4 data-[state=inactive]:hidden">
-                <ScheduleEditor schedule={view.schedule} fresh={fresh} onSaved={onAnswer} />
-              </TabsContent>
-              <TabsContent value="rules" forceMount className="mt-4 data-[state=inactive]:hidden">
-                <PickRulesEditor rules={view.rules} fresh={fresh} onSaved={() => void loadSchedule()} />
-              </TabsContent>
-            </Tabs>
+            <Mount node={editors} />
           </SheetContent>
         </Sheet>
+        {createPortal(
+          <Tabs defaultValue="schedule">
+            <TabsList aria-label="Posting settings">
+              <TabsTrigger value="schedule">Schedule</TabsTrigger>
+              <TabsTrigger value="rules">Pick rules</TabsTrigger>
+            </TabsList>
+            <TabsContent value="schedule" forceMount className="mt-4 data-[state=inactive]:hidden">
+              <ScheduleEditor schedule={view.schedule} fresh={fresh} onSaved={onAnswer} />
+            </TabsContent>
+            <TabsContent value="rules" forceMount className="mt-4 data-[state=inactive]:hidden">
+              <PickRulesEditor rules={view.rules} fresh={fresh} onSaved={() => void loadSchedule()} />
+            </TabsContent>
+          </Tabs>,
+          editors,
+        )}
       </div>
       {view.poolSize === 0 &&
         queued === 0 &&
@@ -693,4 +700,13 @@ function Pool({ pool, onAdd }: { pool: Select[]; onAdd: (select: Select) => void
       </ul>
     </section>
   );
+}
+
+function Mount({ node }: { node: HTMLElement }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    host.current?.append(node);
+    return () => node.remove();
+  }, [node]);
+  return <div ref={host} />;
 }

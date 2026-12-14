@@ -17,6 +17,7 @@ COPY web/package.json web/
 RUN bun install --frozen-lockfile
 COPY brand/favicon brand/favicon
 COPY brand/tokens brand/tokens
+COPY server/fonts server/fonts
 COPY web web
 RUN bun run build
 

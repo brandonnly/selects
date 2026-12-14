@@ -326,7 +326,6 @@ function DryRun({ value, onChange }: { value: boolean; onChange: (value: boolean
       <label htmlFor="toggle-publishing-settings" className="flex items-center gap-2 font-medium">
         <Switch
           id="toggle-publishing-settings"
-          aria-label="Dry run"
           checked={value}
           disabled={state === "saving"}
           onCheckedChange={(checked) => change(checked)}
