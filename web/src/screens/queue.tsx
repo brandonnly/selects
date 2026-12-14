@@ -3,10 +3,10 @@ import { CalendarDays, Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "luci
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api } from "@/api";
+import { FramePreview } from "@/components/frame-preview";
 import { PickRulesEditor } from "@/components/pick-rules";
 import { QueueList } from "@/components/queue-list";
 import { ScheduleEditor } from "@/components/schedule-editor";
-import { FramePreview } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";

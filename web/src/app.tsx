@@ -1,15 +1,19 @@
 import { Ellipsis, GalleryHorizontalEnd, Images, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import { FakeModeBanner } from "@/components/fake-mode-banner";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CaptionsScreen } from "./screens/captions";
 import { FrameScreen } from "./screens/frame";
-import { LibraryScreen } from "./screens/library";
 import { PostedScreen } from "./screens/posted";
 import { QueueScreen } from "./screens/queue";
-import { SettingsScreen } from "./screens/settings";
 
+const LibraryScreen = lazy(() =>
+  import("./screens/library").then((module) => ({ default: module.LibraryScreen })),
+);
+const SettingsScreen = lazy(() =>
+  import("./screens/settings").then((module) => ({ default: module.SettingsScreen })),
+);
 const daily = [
   { path: "/queue", label: "Queue", icon: GalleryHorizontalEnd, element: <QueueScreen /> },
   { path: "/library", label: "Library", icon: Images, element: <LibraryScreen /> },
@@ -50,12 +54,20 @@ export function App() {
         </div>
       </header>
       <main className="page">
-        <Routes>
-          {screens.map(({ path, element }) => (
-            <Route key={path} path={path} element={element} />
-          ))}
-          <Route path="*" element={<Navigate to="/queue" replace />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading…
+            </p>
+          }
+        >
+          <Routes>
+            {screens.map(({ path, element }) => (
+              <Route key={path} path={path} element={element} />
+            ))}
+            <Route path="*" element={<Navigate to="/queue" replace />} />
+          </Routes>
+        </Suspense>
       </main>
       <nav aria-label="Screens" className="dock md:hidden">
         {daily.map(({ path, label, icon: Icon }) => (

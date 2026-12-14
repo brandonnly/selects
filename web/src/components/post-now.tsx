@@ -211,7 +211,7 @@ function Confirm({
           The frame couldn't be shown.{" "}
           <button
             type="button"
-            className="underline underline-offset-2"
+            className="min-h-11 underline underline-offset-2"
             onClick={() => {
               setFrame("loading");
               setFrameTry((n) => n + 1);
@@ -289,13 +289,16 @@ function Sent({ post }: { post: Post }) {
           href={post.permalink}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 self-start underline underline-offset-4"
+          className="inline-flex min-h-11 items-center gap-1 self-start underline underline-offset-4"
         >
           Open on Instagram
           <ExternalLink aria-hidden className="size-3.5" />
         </a>
       )}
-      <Link to="/posted" className="self-start text-muted-foreground underline underline-offset-4">
+      <Link
+        to="/posted"
+        className="inline-flex min-h-11 items-center self-start text-muted-foreground underline underline-offset-4"
+      >
         {post.state === "dry-run" ? "See the dry run in Posted" : "See Posted"}
       </Link>
     </div>

@@ -50,24 +50,24 @@
  * Leaflet maps, recolored with the tokens. Each map is its own stacking context, so its panes
  * and controls never rise above the app's navigation.
  */
-.selects-map {
+.selects-map.leaflet-container {
   isolation: isolate;
   background: var(--muted);
   font: inherit;
 }
-.selects-map .leaflet-control-attribution {
+.selects-map.leaflet-container .leaflet-control-attribution {
   background: color-mix(in srgb, var(--card) 85%, transparent);
   color: var(--muted-foreground);
 }
-.selects-map .leaflet-control-attribution :is(a) {
+.selects-map.leaflet-container .leaflet-control-attribution :is(a) {
   color: var(--foreground);
 }
-.selects-map .leaflet-bar :is(a) {
+.selects-map.leaflet-container .leaflet-bar :is(a) {
   background: var(--card);
   color: var(--card-foreground);
   border-color: var(--border);
 }
-.selects-map .leaflet-bar :is(a):hover {
+.selects-map.leaflet-container .leaflet-bar :is(a):hover {
   background: var(--accent);
 }
 .selects-zone {
@@ -339,7 +339,7 @@ main.page {
 .editor-sheet [data-slot="sheet-close"] {
   top: calc(0.5rem + env(safe-area-inset-top));
 }
-.selects-map .leaflet-control-zoom :is(a) {
+.selects-map.leaflet-container .leaflet-control-zoom.leaflet-bar :is(a) {
   height: 44px;
   width: 44px;
   line-height: 44px;
@@ -371,4 +371,13 @@ main.page {
 input::placeholder,
 textarea::placeholder {
   color: var(--muted-foreground);
+}
+p > :is(a.underline) {
+  position: relative;
+  display: inline-block;
+}
+p > :is(a.underline)::after {
+  position: absolute;
+  content: "";
+  inset: -12px 0;
 }
