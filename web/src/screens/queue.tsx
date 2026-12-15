@@ -1,12 +1,17 @@
 import type { Run, Select } from "@selects/server";
-import { Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "lucide-react";
+import { CalendarDays, Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { api } from "@/api";
+import { FramePreview } from "@/components/frame-preview";
 import { PickRulesEditor } from "@/components/pick-rules";
 import { QueueList } from "@/components/queue-list";
 import { ScheduleEditor } from "@/components/schedule-editor";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { describeRun, move, slotTime } from "@/lib/schedule";
@@ -117,9 +122,12 @@ export function QueueScreen() {
   );
 
   return (
-    <Screen title="Queue">
+    <Screen title="Queue" hideTitle={view !== undefined}>
       {(loadError.schedule || loadError.queue) && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 border-l-2 border-destructive bg-muted p-5 text-sm text-destructive"
+        >
           {view === undefined || queue === undefined
             ? "Couldn't load the queue and the schedule."
             : "Couldn't reach the server: what shows may be out of date."}
@@ -128,121 +136,121 @@ export function QueueScreen() {
           </Button>
         </div>
       )}
-      {view !== undefined && (
-        <Status view={view} queued={queue?.queue.length ?? 0} fresh={fresh} onAnswer={showAnswer} />
-      )}
 
-      {view !== undefined && view.attention.length > 0 && (
-        <Attention view={view} fresh={fresh} onAnswer={showAnswer} />
-      )}
-
-      {view !== undefined && (
-        <section aria-labelledby="next-up" className="flex flex-col gap-3">
-          <h2 id="next-up" className="text-sm font-medium text-muted-foreground">
-            Next up
-          </h2>
-          <NextUp view={view} fresh={fresh} onAnswer={showAnswer} />
-        </section>
-      )}
-
-      <section aria-labelledby="queued" className="flex flex-col gap-3">
-        <h2 id="queued" className="text-sm font-medium text-muted-foreground">
-          {queue === undefined ? "Queued" : `Queued: ${queue.queue.length}`}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          The queue posts first, in this order, before anything from the pool. Drag a handle, or focus it and
-          use the arrow keys.
-        </p>
-        {queueError && <p className="text-sm text-destructive">Couldn't save the queue. Try again.</p>}
-        {queue !== undefined && queue.queue.length === 0 && (
-          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-            Nothing queued: slots pick from the pool under the pick rules.
-          </p>
+      <div className="grid items-start gap-9 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-[7%]">
+        {view !== undefined && (
+          <section
+            aria-labelledby="next-up"
+            className="flex min-w-0 flex-col gap-4 md:sticky md:top-6 md:has-[li+li]:static"
+          >
+            <Status
+              view={view}
+              queued={queue?.queue.length ?? 0}
+              fresh={fresh}
+              onAnswer={showAnswer}
+              loadSchedule={loadSchedule}
+            />
+            <NextUp view={view} fresh={fresh} onAnswer={showAnswer} />
+          </section>
         )}
-        {queue !== undefined && queue.queue.length > 0 && (
-          <QueueList
-            selects={queue.queue}
-            nextUp={nextUp}
-            onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
-            onRemove={(id) => {
-              const removed = queue.queue.find((select) => select.id === id);
-              changeQueue({
-                queue: queue.queue.filter((select) => select.id !== id),
-                pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
-              });
-            }}
-          />
-        )}
-        {queue !== undefined && (
-          <Pool
-            pool={queue.pool}
-            onAdd={(select) =>
-              changeQueue({
-                queue: [...queue.queue, select],
-                pool: queue.pool.filter((other) => other.id !== select.id),
-              })
-            }
-          />
-        )}
-      </section>
-
-      {view !== undefined && (
-        <section aria-labelledby="schedule" className="flex flex-col gap-3">
-          <h2 id="schedule" className="text-sm font-medium text-muted-foreground">
-            Schedule
-          </h2>
-          <ScheduleEditor
-            schedule={view.schedule}
-            fresh={fresh}
-            // The answer is the whole view, with next up for the new slots.
-            onSaved={showAnswer}
-          />
-        </section>
-      )}
-
-      {view !== undefined && (
-        <section aria-labelledby="pick-rules" className="flex flex-col gap-3">
-          <h2 id="pick-rules" className="text-sm font-medium text-muted-foreground">
-            Pick rules
-          </h2>
-          <PickRulesEditor rules={view.rules} fresh={fresh} onSaved={() => void loadSchedule()} />
-        </section>
-      )}
-
-      {view !== undefined && view.history.length > 0 && (
-        <section aria-labelledby="recent-slots" className="flex flex-col gap-3">
-          <h2 id="recent-slots" className="text-sm font-medium text-muted-foreground">
-            Recent slots
-          </h2>
-          <ul className="flex flex-col gap-2 text-sm">
-            {view.history.slice(0, 8).map((run) => {
-              const { label, detail } = describeRun(run);
-              return (
-                <li key={run.id} className="flex flex-col gap-0.5 rounded-lg border bg-card p-3">
-                  <span className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-medium">{slotTime(run.dueAt, view.schedule.timeZone)}</span>
-                    <span
-                      className={
-                        label === "Failed" || label === "Needs checking"
-                          ? "text-destructive"
-                          : run.state === "posted" || run.state === "dry-run"
-                            ? ""
-                            : "text-muted-foreground"
-                      }
-                    >
-                      {label}
-                    </span>
+        <div className="flex min-w-0 flex-col gap-9">
+          {view !== undefined && view.attention.length > 0 && (
+            <Attention view={view} fresh={fresh} onAnswer={showAnswer} />
+          )}
+          {queue !== undefined && (
+            <section aria-labelledby="queued" className="flex flex-col gap-4">
+              <div className="flex min-h-11 items-center justify-between">
+                <h2 id="queued" className="section-title">
+                  Queue{" "}
+                  <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">
+                    {queue.queue.length}
                   </span>
-                  {run.fileName !== null && (
-                    <span className="truncate text-muted-foreground">{run.fileName}</span>
-                  )}
-                  {detail !== null && <span className="text-muted-foreground">{detail}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+                </h2>
+                {queue.pool.length > 0 ? (
+                  <a
+                    className="inline-flex min-h-11 items-center gap-1 rounded-full bg-primary px-4 text-sm text-primary-foreground hover:bg-primary/90"
+                    href="#pool"
+                  >
+                    <Plus aria-hidden className="size-4" />
+                    Add from pool
+                  </a>
+                ) : (
+                  <AddPhotos />
+                )}
+              </div>
+              <p className="sr-only">
+                The queue posts first. Drag a handle or focus it and use the arrow keys, Home or End.
+              </p>
+              {queueError && <p className="text-sm text-destructive">Couldn't save the queue. Try again.</p>}
+              {queue.queue.length === 0 && (
+                <p className="border-t py-4 text-sm text-muted-foreground">
+                  {queue.pool.length === 0
+                    ? "Upload photos in Library to fill the pool."
+                    : "Nothing queued. Slots pick from the pool."}
+                </p>
+              )}
+              {queue.queue.length > 0 && (
+                <QueueList
+                  selects={queue.queue}
+                  nextUp={nextUp}
+                  onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
+                  onRemove={(id) => {
+                    const removed = queue.queue.find((select) => select.id === id);
+                    changeQueue({
+                      queue: queue.queue.filter((select) => select.id !== id),
+                      pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
+                    });
+                  }}
+                />
+              )}
+              <Pool
+                pool={queue.pool}
+                onAdd={(select) =>
+                  changeQueue({
+                    queue: [...queue.queue, select],
+                    pool: queue.pool.filter((other) => other.id !== select.id),
+                  })
+                }
+              />
+            </section>
+          )}
+
+          {view !== undefined && view.history.length > 0 && (
+            <section aria-labelledby="recent-slots" className="flex flex-col gap-3">
+              <h2 id="recent-slots" className="section-title">
+                Recent slots
+              </h2>
+              <ul className="flex flex-col gap-2 text-sm">
+                {view.history.slice(0, 8).map((run) => {
+                  const { label, detail } = describeRun(run);
+                  return (
+                    <li key={run.id} className="flex flex-col gap-0.5 border-t py-3">
+                      <span className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="font-medium">{slotTime(run.dueAt, view.schedule.timeZone)}</span>
+                        <span
+                          className={
+                            label === "Failed" || label === "Needs checking"
+                              ? "text-destructive"
+                              : run.state === "posted" || run.state === "dry-run"
+                                ? ""
+                                : "text-muted-foreground"
+                          }
+                        >
+                          {label}
+                        </span>
+                      </span>
+                      {run.fileName !== null && (
+                        <span className="truncate text-muted-foreground">{run.fileName}</span>
+                      )}
+                      {detail !== null && <span className="text-muted-foreground">{detail}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
     </Screen>
   );
 }
@@ -253,11 +261,13 @@ type OnAnswer = (latest: boolean, data: ScheduleView | null | undefined) => void
 function Status({
   view,
   queued,
+  loadSchedule,
   fresh,
   onAnswer,
 }: {
   view: ScheduleView;
   queued: number;
+  loadSchedule: () => Promise<void>;
   fresh: Freshness;
   onAnswer: OnAnswer;
 }) {
@@ -278,16 +288,13 @@ function Status({
   };
 
   const notes: { text: string; alert?: boolean; link?: boolean }[] = [];
-  const zone = `${view.schedule.timeZone.replaceAll("_", " ")} time`;
-  if (view.schedule.slots.length === 0)
-    notes.push({ text: "No slots yet: nothing posts. Add one under Schedule." });
-  else if (view.paused)
-    notes.push({
-      text: "Paused: no slot posts while this is on. A slot whose time passes meanwhile does not post later.",
-    });
-  else if (view.nextSlotAt !== null)
-    notes.push({ text: `Next post due ${slotTime(view.nextSlotAt, view.schedule.timeZone)}, ${zone}.` });
-  else if (view.upcoming.length > 0) notes.push({ text: "No slot in the next day has anything to post." });
+  if (view.paused) notes.push({ text: "Posting paused. Slots missed during a pause stay skipped." });
+  else if (
+    view.nextSlotAt === null &&
+    view.upcoming.length > 0 &&
+    !view.upcoming.some((run) => run.state === "posting")
+  )
+    notes.push({ text: "No slot in the next day has anything to post." });
   if (view.dryRun) {
     notes.push({ text: "Dry run is on: each slot records a dry run, and the select stays where it was." });
     if (view.problems.length > 0)
@@ -302,31 +309,86 @@ function Status({
       link: true,
     });
   }
-  if (view.poolSize === 0 && queued === 0)
-    notes.push({ text: "Nothing to post: add selects in the Library." });
+
+  const [editors] = useState(() => document.createElement("div"));
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
-          checked={view.paused}
-          disabled={state === "saving"}
-          onChange={(event) => setPaused(event.currentTarget.checked)}
-          className="size-4 accent-primary"
-        />
-        Pause posting
-      </label>
-      <p className="text-muted-foreground">
-        Stops scheduled slots only. Post now, from the Library, still posts, and a post already started still
-        retries.
-      </p>
-      {state === "failed" && <p className="text-destructive">Couldn't save. Try again.</p>}
+    <>
+      <div className="flex items-center justify-between">
+        <h2 id="next-up" className="section-title">
+          Next up
+        </h2>
+        <Sheet>
+          <SheetTrigger asChild>
+            <Button variant={view.schedule.slots.length === 0 ? "default" : "outline"} size="sm">
+              <CalendarDays className="size-4" aria-hidden />
+              {view.paused
+                ? "Posting paused"
+                : view.schedule.slots.length === 0
+                  ? "Set schedule"
+                  : "Schedule"}
+            </Button>
+          </SheetTrigger>
+          <SheetContent className="editor-sheet" aria-describedby={undefined}>
+            <SheetTitle className="section-title">Posting</SheetTitle>
+            <div>
+              <label htmlFor="pause" className="flex items-center gap-2 text-sm font-medium">
+                <Switch
+                  id="pause"
+                  checked={view.paused}
+                  disabled={state === "saving"}
+                  onCheckedChange={setPaused}
+                />
+                Pause posting
+              </label>
+              <p className="text-sm text-muted-foreground">
+                Pausing skips scheduled slots. Post now and retries for posts already started still work.
+              </p>
+              {state === "failed" && (
+                <p role="alert" className="text-sm text-destructive">
+                  Couldn't save. Try again.
+                </p>
+              )}
+            </div>
+            <Mount node={editors} />
+          </SheetContent>
+        </Sheet>
+        {createPortal(
+          <Tabs defaultValue="schedule">
+            <TabsList aria-label="Posting settings">
+              <TabsTrigger value="schedule">Schedule</TabsTrigger>
+              <TabsTrigger value="rules">Pick rules</TabsTrigger>
+            </TabsList>
+            <TabsContent value="schedule" forceMount className="mt-4 data-[state=inactive]:hidden">
+              <ScheduleEditor schedule={view.schedule} fresh={fresh} onSaved={onAnswer} />
+            </TabsContent>
+            <TabsContent value="rules" forceMount className="mt-4 data-[state=inactive]:hidden">
+              <PickRulesEditor rules={view.rules} fresh={fresh} onSaved={() => void loadSchedule()} />
+            </TabsContent>
+          </Tabs>,
+          editors,
+        )}
+      </div>
+      {view.poolSize === 0 &&
+        queued === 0 &&
+        view.upcoming.length === 0 &&
+        view.schedule.slots.length > 0 && (
+          <p className="text-sm">
+            Nothing to post.{" "}
+            <Link className="underline underline-offset-4" to="/library">
+              Add photos in Library
+            </Link>
+          </p>
+        )}
       {notes.map((note) => (
         <p
           key={note.text}
           role={note.alert ? "alert" : undefined}
-          className={note.alert ? "text-destructive" : ""}
+          className={
+            note.alert
+              ? "border-l-2 border-destructive pl-3 text-sm text-destructive"
+              : "text-sm text-muted-foreground"
+          }
         >
           {note.text}
           {note.link && (
@@ -339,7 +401,7 @@ function Status({
           )}
         </p>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -351,11 +413,17 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
 
   if (view.upcoming.length === 0) {
     return (
-      <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-        {view.schedule.slots.length === 0
-          ? "Next up shows here once there is a slot."
-          : "Next up is chosen a day before each slot."}
-      </p>
+      <div className="flex min-h-60 flex-col justify-center gap-3 bg-muted p-7 md:min-h-96">
+        <img src="/favicon.svg" className="mb-2 size-14" alt="" />
+        <h3 className="section-title">
+          {view.schedule.slots.length === 0 ? "No slots yet" : "No slots in the next day"}
+        </h3>
+        <p className="max-w-72 text-sm text-muted-foreground">
+          {view.schedule.slots.length === 0
+            ? "Set a schedule to start posting. Selects makes a pick a day before each slot."
+            : "Next up is chosen a day before each slot."}
+        </p>
+      </div>
     );
   }
 
@@ -387,46 +455,61 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
     }
   };
 
+  const firstPrint = view.upcoming.findIndex((run) => run.state !== "skipped" && run.selectId !== null);
   return (
-    <ul className="flex flex-col gap-3">
-      {view.upcoming.map((run) => {
+    <ul className="flex flex-col gap-8">
+      {view.upcoming.map((run, index) => {
         const key = run.id;
         const skipped = run.state === "skipped";
         const time = slotTime(run.dueAt, view.schedule.timeZone);
         // Names the slot for a screen reader: its time, and its next up for two slots at one time.
         const slot = `the slot at ${time}${run.fileName === null ? "" : `, ${run.fileName}`}`;
         return (
-          <li
-            key={key}
-            className={
-              skipped
-                ? "flex flex-col gap-3 rounded-lg border border-dashed p-3 text-sm"
-                : "flex flex-col gap-3 rounded-lg border border-l-4 border-l-brand bg-card p-3 text-sm text-card-foreground"
-            }
-          >
-            <div className="flex items-center gap-3">
-              {run.selectId !== null && !skipped ? (
-                <img
-                  src={`/api/selects/${run.selectId}/thumbnail`}
-                  alt=""
-                  className="size-16 shrink-0 rounded-md bg-muted object-cover"
-                />
-              ) : (
-                <span aria-hidden className="size-16 shrink-0 rounded-md border border-dashed" />
-              )}
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="font-medium">{time}</span>
-                <span className="truncate">
+          <li key={key} className="flex flex-col gap-4 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 border-t pt-3">
+              <time className="font-mono text-lg tracking-tight" dateTime={new Date(run.dueAt).toISOString()}>
+                {time}
+              </time>
+              <span className="text-xs text-muted-foreground">
+                {view.schedule.timeZone.replaceAll("_", " ")}
+              </span>
+            </div>
+            {run.selectId !== null && !skipped && (
+              <div
+                className={
+                  index === firstPrint
+                    ? "print flagged mx-auto w-[90%] max-w-[min(24rem,42svh)]"
+                    : "print mx-auto w-48"
+                }
+              >
+                {index === firstPrint ? (
+                  <FramePreview
+                    key={run.selectId}
+                    selectId={run.selectId}
+                    alt={run.fileName ?? "Next up"}
+                    version={0}
+                  />
+                ) : (
+                  <img
+                    src={`/api/selects/${encodeURIComponent(run.selectId)}/thumbnail`}
+                    alt={run.fileName ?? "Next up"}
+                    loading="lazy"
+                    className="aspect-[4/5] w-full object-cover"
+                  />
+                )}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate font-medium">
                   {skipped
-                    ? "Skipped: nothing posts in this slot."
+                    ? "Skipped"
                     : run.state === "posting"
                       ? "Posting…"
                       : (run.fileName ?? "Nothing to post")}
                 </span>
                 {view.paused && !skipped && run.state === "planned" && (
-                  <span className="text-xs text-destructive">
-                    Paused: this posts only if posting is switched back on before its time.
-                  </span>
+                  <span className="text-xs text-destructive">Resume before this slot to post.</span>
                 )}
                 {!skipped && run.picked !== null && (
                   <span className="text-xs text-muted-foreground">
@@ -435,52 +518,59 @@ function NextUp({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Freshnes
                       : run.picked === "pool"
                         ? "From the pool"
                         : "Swapped in"}
-                    {run.dueAt !== run.slotAt &&
-                      ` · spread from ${slotTime(run.slotAt, view.schedule.timeZone).split(", ")[1]}`}
                   </span>
                 )}
-              </span>
-            </div>
-            {run.state !== "posting" && (
-              <div className="flex flex-wrap gap-2">
-                {skipped ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy.has(key)}
-                    aria-label={`Don't skip the slot at ${time}`}
-                    onClick={() => act(run, "unskip")}
-                  >
-                    <Undo2 aria-hidden className="size-4" />
-                    Don't skip
-                  </Button>
-                ) : (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy.has(key) || run.selectId === null}
-                      aria-label={`Swap next up for ${slot}`}
-                      onClick={() => act(run, "swap")}
-                    >
-                      <Shuffle aria-hidden className="size-4" />
-                      Swap
-                    </Button>
+                {run.dueAt !== run.slotAt && (
+                  <span className="text-xs text-muted-foreground">
+                    Spread from {slotTime(run.slotAt, view.schedule.timeZone).split(", ")[1]}
+                  </span>
+                )}
+              </div>
+              {run.state !== "posting" && (
+                <div className="flex flex-wrap gap-2">
+                  {skipped ? (
                     <Button
                       variant="outline"
                       size="sm"
                       disabled={busy.has(key)}
-                      aria-label={`Skip ${slot}`}
-                      onClick={() => act(run, "skip")}
+                      aria-label={`Don't skip the slot at ${time}`}
+                      onClick={() => act(run, "unskip")}
                     >
-                      <SkipForward aria-hidden className="size-4" />
-                      Skip
+                      <Undo2 aria-hidden className="size-4" />
+                      Don't skip
                     </Button>
-                  </>
-                )}
-              </div>
+                  ) : (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy.has(key) || run.selectId === null}
+                        aria-label={`Swap next up for ${slot}`}
+                        onClick={() => act(run, "swap")}
+                      >
+                        <Shuffle aria-hidden className="size-4" />
+                        Swap
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy.has(key)}
+                        aria-label={`Skip ${slot}`}
+                        onClick={() => act(run, "skip")}
+                      >
+                        <SkipForward aria-hidden className="size-4" />
+                        Skip
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            {problem?.key === key && (
+              <p role="alert" className="text-destructive">
+                {problem.text}
+              </p>
             )}
-            {problem?.key === key && <p className="text-muted-foreground">{problem.text}</p>}
           </li>
         );
       })}
@@ -519,21 +609,19 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
 
   return (
     <section aria-labelledby="attention" className="flex flex-col gap-3">
-      <h2 id="attention" className="text-sm font-medium text-destructive">
+      <h2 id="attention" className="section-title text-destructive">
         Needs attention
       </h2>
       <p className="text-sm text-muted-foreground">
-        Slots pass these over and they keep their place. One that can't be posted as it stands waits until
-        it's fixed in the{" "}
+        Slots pass over these selects until you fix them in the{" "}
         <Link to="/library" className="underline underline-offset-4">
           Library
-        </Link>
-        ; one whose post failed is tried again after a week, or now with Try again. Post now still posts any
-        of them.
+        </Link>{" "}
+        or a hold ends. They keep their place. Post now still works.
       </p>
       <ul className="flex flex-col gap-2 text-sm">
         {view.attention.map((item) => (
-          <li key={item.selectId} className="flex flex-col gap-2 rounded-lg border border-destructive p-3">
+          <li key={item.selectId} className="flex flex-col gap-2 border-l-2 border-destructive pl-3">
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="truncate font-medium">{item.fileName}</span>
               <span className="text-muted-foreground">{item.problems.join(" ")}</span>
@@ -564,36 +652,61 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
   );
 }
 
-/** Selects in the pool, to add to the end of the queue. */
+function AddPhotos() {
+  return (
+    <Link
+      to="/library"
+      className="inline-flex min-h-11 items-center gap-1 rounded-full bg-secondary px-4 text-sm hover:bg-foreground/10"
+    >
+      <Plus aria-hidden className="size-4" />
+      Add photos
+    </Link>
+  );
+}
+
 function Pool({ pool, onAdd }: { pool: Select[]; onAdd: (select: Select) => void }) {
   if (pool.length === 0) return null;
   return (
-    <details className="group rounded-lg border bg-card text-sm text-card-foreground">
-      <summary className="flex h-11 cursor-pointer items-center gap-2 px-3 font-medium">
-        <Plus aria-hidden className="size-4" />
-        Add from the pool ({pool.length})
-      </summary>
-      <ul className="grid grid-cols-1 gap-2 border-t p-3 sm:grid-cols-2">
+    <section className="mt-5 flex flex-col gap-4" aria-labelledby="pool">
+      <div className="flex items-center justify-between">
+        <h2 className="section-title" id="pool" tabIndex={-1}>
+          Pool{" "}
+          <span className="ml-1 font-mono text-sm tracking-normal text-muted-foreground">{pool.length}</span>
+        </h2>
+        <AddPhotos />
+      </div>
+      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
         {pool.map((select) => (
-          <li key={select.id} className="flex items-center gap-3">
-            <img
-              src={`/api/selects/${select.id}/thumbnail`}
-              alt=""
-              loading="lazy"
-              className="size-12 shrink-0 rounded-md bg-muted object-cover"
-            />
-            <span className="min-w-0 flex-1 truncate">{select.fileName}</span>
-            <Button
-              variant="outline"
-              size="sm"
+          <li key={select.id}>
+            <button
+              type="button"
+              className="group relative block aspect-[4/5] w-full bg-muted"
               aria-label={`Add ${select.fileName} to the queue`}
+              title={select.fileName}
               onClick={() => onAdd(select)}
             >
-              Add
-            </Button>
+              <img
+                className="size-full object-cover"
+                alt=""
+                loading="lazy"
+                src={`/api/selects/${select.id}/thumbnail`}
+              />
+              <span className="absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-full bg-background/95 transition-transform motion-safe:group-hover:scale-110">
+                <Plus aria-hidden className="size-4" />
+              </span>
+            </button>
           </li>
         ))}
       </ul>
-    </details>
+    </section>
   );
+}
+
+function Mount({ node }: { node: HTMLElement }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    host.current?.append(node);
+    return () => node.remove();
+  }, [node]);
+  return <div ref={host} />;
 }

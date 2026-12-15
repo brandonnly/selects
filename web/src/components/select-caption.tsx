@@ -126,8 +126,8 @@ export function SelectCaption({
   };
 
   return (
-    <section aria-labelledby={`caption-${selectId}`} className="flex flex-col gap-4 border-t pt-4">
-      <h3 id={`caption-${selectId}`} className="text-sm font-medium">
+    <section aria-labelledby={`caption-${selectId}`} className="flex flex-col gap-4">
+      <h3 id={`caption-${selectId}`} className="sr-only">
         Caption and alt text
       </h3>
       <OwnText

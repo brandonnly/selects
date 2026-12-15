@@ -130,9 +130,8 @@ export function QueueList({
               }}
               style={{ transform: `translateY(${dragging ? (drag?.dy ?? 0) : shift}px)` }}
               className={cn(
-                "flex items-center gap-3 rounded-lg border bg-card p-2 text-sm text-card-foreground",
+                "flex items-center gap-2 border-b bg-background py-2 text-sm sm:gap-3",
                 dragging ? "relative z-10 shadow-lg" : drag !== null && "transition-transform",
-                nextUp.has(select.id) && "border-l-4 border-l-brand",
               )}
             >
               <button
@@ -147,22 +146,31 @@ export function QueueList({
                 onPointerMove={pointerMove}
                 onPointerUp={pointerUp}
                 onPointerCancel={() => setDrag(null)}
-                className="flex h-11 w-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:cursor-grabbing"
+                className="flex -ml-2 h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:cursor-grabbing"
               >
                 <GripVertical aria-hidden className="size-4" />
               </button>
-              <span className="w-6 shrink-0 text-right text-muted-foreground tabular-nums">{index + 1}</span>
+              <span className="w-5 shrink-0 font-mono text-xs text-muted-foreground">
+                {String(index + 1).padStart(2, "0")}
+              </span>
               <img
                 src={`/api/selects/${select.id}/thumbnail`}
                 alt=""
                 loading="lazy"
                 draggable={false}
-                className="size-12 shrink-0 rounded-md bg-muted object-cover"
+                className="h-16 w-14 shrink-0 bg-muted object-cover"
               />
-              <span className="flex min-w-0 flex-1 flex-col">
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="truncate font-medium">{select.fileName}</span>
                 <span className="text-xs text-muted-foreground">
-                  {nextUp.has(select.id) ? "Next up" : captured(select)}
+                  {nextUp.has(select.id) ? (
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2 w-3 bg-brand" />
+                      Next up
+                    </span>
+                  ) : (
+                    captured(select)
+                  )}
                 </span>
               </span>
               <Button
@@ -173,7 +181,7 @@ export function QueueList({
                   onRemove(select.id);
                   setAnnouncement(`Removed ${select.fileName} from the queue.`);
                 }}
-                className="size-11 shrink-0 px-0"
+                className="-mr-2 size-11 shrink-0 px-0"
               >
                 <X aria-hidden className="size-4" />
               </Button>

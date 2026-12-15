@@ -26,14 +26,13 @@ export function FakeModeBanner() {
   return (
     <div
       role="status"
-      aria-label="Fake mode"
-      className="flex items-start gap-2 border-b bg-secondary px-4 py-2 text-sm text-secondary-foreground md:px-8"
+      aria-label="Fake mode: nothing is posted for real"
+      className="flex items-center gap-1.5 text-xs text-muted-foreground"
     >
-      <FlaskConical aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <p>
-        <span className="font-medium">Fake mode.</span> Instagram and the bucket are fakes inside Selects:
-        nothing is posted for real. Set <code>INSTAGRAM_API=live</code> to post.
-      </p>
+      <FlaskConical aria-hidden className="size-4" />
+      <span>
+        Fake mode<span className="max-[360px]:hidden"> · Nothing is posted for real</span>
+      </span>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import type { PickRules } from "@selects/server";
 import { useMemo, useState } from "react";
 import { api } from "@/api";
+import { Switch } from "@/components/ui/switch";
 import { useAutosave } from "@/lib/autosave";
 import { type Freshness, track } from "@/lib/freshness";
 import { LIMITS, type PickRulesDraft, parsePickRules, toRulesDraft } from "@/lib/schedule";
@@ -75,16 +76,14 @@ export function PickRulesEditor({
         For picks from the pool. Queued selects ignore them. A rule that would leave nothing to pick is
         relaxed: spacing by place first, then spacing by capture day.
       </p>
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
-        <label className="flex items-center gap-2 font-medium">
-          <input
-            type="checkbox"
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <label htmlFor="by-day" className="flex items-center gap-2 font-medium">
+          <Switch
+            id="by-day"
             checked={draft.captureDay.on}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
+            onCheckedChange={(on) => {
               setDraft((d) => ({ ...d, captureDay: { ...d.captureDay, on } }));
             }}
-            className="size-4 accent-primary"
           />
           Spacing by capture day
         </label>
@@ -102,16 +101,14 @@ export function PickRulesEditor({
         </p>
         {fieldError(errors.captureDayPosts, "capture-day-posts-error", "Posts")}
       </div>
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
-        <label className="flex items-center gap-2 font-medium">
-          <input
-            type="checkbox"
+      <div className="flex flex-col gap-2 border-t pt-4">
+        <label htmlFor="by-place" className="flex items-center gap-2 font-medium">
+          <Switch
+            id="by-place"
             checked={draft.place.on}
-            onChange={(event) => {
-              const on = event.currentTarget.checked;
+            onCheckedChange={(on) => {
               setDraft((d) => ({ ...d, place: { ...d.place, on } }));
             }}
-            className="size-4 accent-primary"
           />
           Spacing by place
         </label>
@@ -142,7 +139,7 @@ export function PickRulesEditor({
           Uses every select's location, hidden or not, only to choose. It never publishes one.
         </p>
       </div>
-      <fieldset className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground">
+      <fieldset className="flex flex-col gap-2 border-t pt-4">
         <legend className="sr-only">Order</legend>
         <span className="font-medium">Order</span>
         <div className="flex flex-wrap gap-x-4 gap-y-2">

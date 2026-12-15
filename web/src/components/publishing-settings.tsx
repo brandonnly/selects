@@ -2,6 +2,16 @@ import type { AccountView } from "@selects/server";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn } from "@/lib/autosave";
 
 type Publishing = {
@@ -35,7 +45,7 @@ export function PublishingSettings() {
   return (
     <>
       <section aria-labelledby="instagram" className="flex flex-col gap-3">
-        <h2 id="instagram" className="text-sm font-medium text-muted-foreground">
+        <h2 id="instagram" className="section-title">
           Instagram
         </h2>
         <InstagramAccount
@@ -45,13 +55,13 @@ export function PublishingSettings() {
         />
       </section>
       <section aria-labelledby="bucket" className="flex flex-col gap-3">
-        <h2 id="bucket" className="text-sm font-medium text-muted-foreground">
+        <h2 id="bucket" className="section-title">
           Bucket
         </h2>
         <BucketStatus bucket={publishing.bucket} />
       </section>
       <section aria-labelledby="dry-run" className="flex flex-col gap-3">
-        <h2 id="dry-run" className="text-sm font-medium text-muted-foreground">
+        <h2 id="dry-run" className="section-title">
           Dry run
         </h2>
         <DryRun
@@ -120,10 +130,9 @@ function InstagramAccount({
   };
 
   return (
-    <div className="flex flex-col gap-4 rounded-lg border bg-card p-4 text-sm text-card-foreground">
+    <div className="flex flex-col gap-4 text-sm">
       {mode === "fake" && (
         <p className="text-muted-foreground">
-          Fake mode: Selects talks to the fake Instagram server inside itself, and nothing is posted for real.
           Any token connects a fake account. Set <code>INSTAGRAM_API=live</code> to post to Instagram.
         </p>
       )}
@@ -141,84 +150,93 @@ function InstagramAccount({
           </dd>
         </dl>
       )}
-      {account === null || replacing || account.status === "invalid" ? (
-        <form onSubmit={connect} className="flex flex-col gap-2">
-          <label htmlFor="instagram-token" className="font-medium">
-            {account === null ? "Long-lived access token" : "New long-lived access token"}
-          </label>
-          <input
-            id="instagram-token"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={token}
-            onChange={(event) => setToken(event.currentTarget.value)}
-            className="h-10 rounded-md border bg-background px-3 text-base md:text-sm"
-          />
-          <p className="text-xs text-muted-foreground">
-            From your Meta app's Instagram API settings. It is checked with Instagram, kept on this server and
-            never shown again.
-          </p>
-          {problems !== undefined && (
-            <p className="text-destructive">
-              {problems.length > 0 ? problems.join(" ") : "Couldn't connect. Try again."}
+      <div className="flex flex-wrap gap-1">
+        {account === null || replacing || account.status === "invalid" ? (
+          <form onSubmit={connect} className="flex flex-col gap-2">
+            <label htmlFor="instagram-token" className="font-medium">
+              {account === null ? "Long-lived access token" : "New long-lived access token"}
+            </label>
+            <input
+              id="instagram-token"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={token}
+              onChange={(event) => setToken(event.currentTarget.value)}
+              className="h-10 rounded-md border bg-background px-3 text-base md:text-sm"
+            />
+            <p className="text-xs text-muted-foreground">
+              From your Meta app's Instagram API settings. It is checked with Instagram, kept on this server
+              and never shown again.
             </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || token.trim() === ""}>
-              {busy ? "Checking…" : "Connect"}
+            {problems !== undefined && (
+              <p className="text-destructive">
+                {problems.length > 0 ? problems.join(" ") : "Couldn't connect. Try again."}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy || token.trim() === ""}>
+                {busy ? "Checking…" : "Connect"}
+              </Button>
+              {replacing && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setToken("");
+                    setReplacing(false);
+                  }}
+                  disabled={busy}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setReplacing(true)}>
+              Replace token
             </Button>
-            {replacing && (
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  // The token typed and not sent does not stay on the page.
-                  setToken("");
-                  setReplacing(false);
-                }}
-                disabled={busy}
-              >
-                Cancel
-              </Button>
-            )}
-            {account?.status === "invalid" && (
-              <Button variant="destructive" type="button" onClick={remove} disabled={busy}>
-                Disconnect
-              </Button>
-            )}
           </div>
-        </form>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => setReplacing(true)}>
-            Replace token
-          </Button>
-          {confirmRemove ? (
-            <>
-              <Button variant="destructive" onClick={remove} disabled={busy}>
-                Disconnect
+        )}
+        {account && (!replacing || account.status === "invalid") && (
+          <Dialog
+            open={confirmRemove}
+            onOpenChange={(value) => {
+              if (busy) return;
+              setRemoveFailed(false);
+              setConfirmRemove(value);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button className="self-start" variant="destructive">
+                Disconnect…
               </Button>
-              <Button variant="ghost" onClick={() => setConfirmRemove(false)} disabled={busy}>
-                Keep
-              </Button>
-            </>
-          ) : (
-            <Button variant="destructive" onClick={() => setConfirmRemove(true)}>
-              Disconnect…
-            </Button>
-          )}
-        </div>
-      )}
-      {confirmRemove && (
-        <p className="text-xs text-muted-foreground">
-          Removes the token from Selects. Nothing posts until one is pasted.
-        </p>
-      )}
-      {removeFailed && (
-        <p role="alert" className="text-destructive">
-          Couldn't disconnect: the token is still kept. Try again.
-        </p>
-      )}
+            </DialogTrigger>
+            <DialogContent showCloseButton={false}>
+              <DialogTitle className="section-title">Disconnect Instagram?</DialogTitle>
+              <DialogDescription>
+                Removes the token from Selects. Nothing posts until you connect an account again.
+              </DialogDescription>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button variant="outline" disabled={busy}>
+                    Keep
+                  </Button>
+                </DialogClose>
+                <Button variant="destructive" disabled={busy} onClick={remove}>
+                  Disconnect
+                </Button>
+              </DialogFooter>
+              {removeFailed && (
+                <p role="alert" className="text-sm text-destructive">
+                  Couldn't disconnect. The token is still saved.
+                </p>
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
+      </div>
     </div>
   );
 }
@@ -251,10 +269,10 @@ function TokenExpiry({ account }: { account: AccountView }) {
 function BucketStatus({ bucket }: { bucket: Publishing["bucket"] }) {
   if (bucket.fake) {
     return (
-      <div className="rounded-lg border bg-card p-4 text-sm text-card-foreground">
+      <div className="text-sm">
         <p>
-          Fake mode: frames go to the fake bucket inside Selects, and the bucket in <code>BUCKET_*</code> is
-          not used. It is used once <code>INSTAGRAM_API=live</code> is set.
+          Frames stay in a local fake bucket. Selects uses <code>BUCKET_*</code> once{" "}
+          <code>INSTAGRAM_API=live</code> is set.
           {bucket.url === "public" &&
             " The fake bucket has a public base URL, as BUCKET_PUBLIC_URL is set, so gallery output can be tried."}
         </p>
@@ -263,7 +281,7 @@ function BucketStatus({ bucket }: { bucket: Publishing["bucket"] }) {
   }
   if (!bucket.configured) {
     return (
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
+      <div className="flex flex-col gap-2 text-sm">
         <p className="font-medium">Not configured: publishing is unavailable.</p>
         <p className="text-muted-foreground">Set these environment variables and restart Selects:</p>
         <ul className="flex flex-col gap-1">
@@ -277,7 +295,7 @@ function BucketStatus({ bucket }: { bucket: Publishing["bucket"] }) {
     );
   }
   return (
-    <div className="rounded-lg border bg-card p-4 text-sm text-card-foreground">
+    <div className="text-sm">
       <p>
         {bucket.url === "public"
           ? "Configured with a public base URL: Instagram fetches each frame from its public URL."
@@ -304,16 +322,15 @@ function DryRun({ value, onChange }: { value: boolean; onChange: (value: boolean
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-      <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
+    <div className="flex flex-col gap-2 text-sm">
+      <label htmlFor="toggle-publishing-settings" className="flex items-center gap-2 font-medium">
+        <Switch
+          id="toggle-publishing-settings"
           checked={value}
           disabled={state === "saving"}
-          onChange={(event) => change(event.currentTarget.checked)}
-          className="size-4 accent-primary"
+          onCheckedChange={(checked) => change(checked)}
         />
-        Dry run
+        Record posts without publishing
       </label>
       <p className="text-muted-foreground">
         Each post is rendered and recorded with what it would send, and nothing is uploaded or posted. Dry

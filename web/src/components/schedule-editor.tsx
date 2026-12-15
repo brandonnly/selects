@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type SaveState, useAutosave } from "@/lib/autosave";
 import { type Freshness, track } from "@/lib/freshness";
 import {
@@ -73,8 +74,8 @@ export function ScheduleEditor({
   return (
     <form className="flex flex-col gap-4" aria-label="Schedule" onSubmit={(event) => event.preventDefault()}>
       {draft.slots.length === 0 && (
-        <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-          No slots: nothing posts until one is added.
+        <p className="bg-muted p-4 text-sm text-muted-foreground">
+          Add a slot to start posting on a schedule.
         </p>
       )}
       <ul className="flex flex-col gap-3">
@@ -82,10 +83,7 @@ export function ScheduleEditor({
           const errors = parsed.errors.slots[slot.id] ?? {};
           const spread = /^\d+$/.test(slot.spreadText.trim()) ? Number(slot.spreadText.trim()) : 0;
           return (
-            <li
-              key={slot.id}
-              className="flex flex-col gap-3 rounded-lg border bg-card p-3 text-sm text-card-foreground"
-            >
+            <li key={slot.id} className="flex flex-col gap-3 border-b pb-5 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">Slot {index + 1}</span>
                 <Button
@@ -105,7 +103,7 @@ export function ScheduleEditor({
               </div>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-muted-foreground">Days</legend>
-                <div className="grid grid-cols-7 gap-1">
+                <div className="grid grid-cols-7 gap-0.5">
                   {WEEKDAYS.map(({ day, short, long }) => {
                     const on = slot.days.includes(day);
                     return (
@@ -120,7 +118,7 @@ export function ScheduleEditor({
                           })
                         }
                         className={cn(
-                          "h-10 rounded-md border text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                          "h-11 rounded-full border text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                           on
                             ? "border-primary bg-primary text-primary-foreground"
                             : "bg-background text-muted-foreground",
@@ -206,24 +204,26 @@ export function ScheduleEditor({
         Add slot
       </Button>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Timezone</span>
-          <select
+      <div className="grid gap-4">
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <label htmlFor="timezone" className="font-medium">
+            Timezone
+          </label>
+          <Select
             value={draft.timeZone}
-            onChange={(event) => {
-              const timeZone = event.currentTarget.value;
-              setDraft((current) => ({ ...current, timeZone }));
-            }}
-            className="h-10 rounded-md border bg-background px-3 text-base md:text-sm"
+            onValueChange={(timeZone) => setDraft((current) => ({ ...current, timeZone }))}
           >
-            {(zones.includes(draft.timeZone) ? zones : [draft.timeZone, ...zones]).map((zone) => (
-              <option key={zone} value={zone}>
-                {zone.replaceAll("_", " ")}
-              </option>
-            ))}
-          </select>
-          <span className="text-xs text-muted-foreground">Slot times are in this timezone.</span>
+            <SelectTrigger id="timezone">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(zones.includes(draft.timeZone) ? zones : [draft.timeZone, ...zones]).map((zone) => (
+                <SelectItem key={zone} value={zone}>
+                  {zone.replaceAll("_", " ")}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {device !== draft.timeZone && (
             <Button
               variant="ghost"
@@ -234,7 +234,7 @@ export function ScheduleEditor({
               Use this device's: {device.replaceAll("_", " ")}
             </Button>
           )}
-        </label>
+        </div>
         <label className="flex flex-col gap-1 text-sm">
           <span className="font-medium">Grace period</span>
           <span className="flex items-center gap-2">
@@ -256,9 +256,8 @@ export function ScheduleEditor({
             <span className="text-destructive">Grace period: {parsed.errors.grace}</span>
           )}
           <span id="grace-help" className="text-xs text-muted-foreground">
-            A slot found more than a minute late (Selects was down, or checked late) counts as late and posts
-            only within this long, and only the latest; 0 never posts late. Up to {LIMITS.graceMinutes}{" "}
-            minutes.
+            A slot found over a minute late (Selects was down, or checked late) posts only within this period,
+            and only the latest one. Use 0 to never post late. Maximum {LIMITS.graceMinutes} minutes.
           </span>
         </label>
       </div>

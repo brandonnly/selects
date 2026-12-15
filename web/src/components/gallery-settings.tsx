@@ -1,6 +1,7 @@
 import type { GalleryView } from "@selects/server";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api";
+import { Switch } from "@/components/ui/switch";
 import { problemsIn } from "@/lib/autosave";
 import { gallerySwitch } from "@/lib/gallery";
 
@@ -43,20 +44,19 @@ export function GallerySettings() {
 
   return (
     <section aria-labelledby="gallery" className="flex flex-col gap-3">
-      <h2 id="gallery" className="text-sm font-medium text-muted-foreground">
+      <h2 id="gallery" className="section-title">
         Gallery
       </h2>
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {gallery !== undefined && toggle !== undefined && (
-        <div className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm text-card-foreground">
-          <label className="flex items-center gap-2 font-medium">
-            <input
-              type="checkbox"
+        <div className="flex flex-col gap-2 text-sm">
+          <label htmlFor="toggle-gallery-settings" className="flex items-center gap-2 font-medium">
+            <Switch
+              id="toggle-gallery-settings"
               checked={toggle.checked}
               disabled={state === "saving" || toggle.disabled}
               aria-describedby={gallery.availability.available ? undefined : "gallery-unavailable"}
-              onChange={(event) => change(event.currentTarget.checked)}
-              className="size-4 accent-primary"
+              onCheckedChange={(checked) => change(checked)}
             />
             Gallery output
           </label>

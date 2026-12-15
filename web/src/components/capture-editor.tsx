@@ -2,6 +2,7 @@ import type { CaptureEdits, CaptureView, Withheld } from "@selects/server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { type Draft, draftOf, type EditField, editsFrom } from "@/lib/capture-edits";
 import { cn } from "@/lib/utils";
 
@@ -265,7 +266,7 @@ export function CaptureEditor({ selectId, onSaved }: { selectId: string; onSaved
                   {edited && (
                     <button
                       type="button"
-                      className="font-medium text-foreground underline underline-offset-2"
+                      className="min-h-11 min-w-11 font-medium text-foreground underline underline-offset-2"
                       onClick={() =>
                         set(
                           input.edit === "coordinates"
@@ -292,13 +293,15 @@ export function CaptureEditor({ selectId, onSaved }: { selectId: string; onSaved
           Location
         </h3>
         <p className="text-sm text-muted-foreground">{WITHHELD[status]}</p>
-        <label className={cn("flex items-center gap-2 text-sm", !hasCoordinates && !hidden && "opacity-50")}>
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
+        <label
+          htmlFor="toggle-capture-editor"
+          className={cn("flex items-center gap-2 text-sm", !hasCoordinates && !hidden && "opacity-50")}
+        >
+          <Switch
+            id="toggle-capture-editor"
             checked={hidden}
             disabled={!hasCoordinates && !hidden}
-            onChange={(event) => setHidden(event.currentTarget.checked)}
+            onCheckedChange={(checked) => setHidden(checked)}
           />
           Hide this select's location
         </label>
@@ -345,7 +348,7 @@ function ZoneFromSelect({ selectId, onAdded }: { selectId: string; onAdded: () =
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border p-3">
+    <div className="flex flex-col gap-2 border-t pt-3">
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium">Radius in metres</span>
