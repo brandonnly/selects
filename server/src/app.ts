@@ -21,6 +21,7 @@ import {
   type FrameSettings,
   MAX_BORDER,
 } from "./frame";
+import { frameEtag, matchesEtag } from "./frame-etag";
 import { createGallery } from "./gallery";
 import { galleryRoutes } from "./gallery-routes";
 import { createInstagramApi, type InstagramApi, InstagramError, LIVE_INSTAGRAM_URL } from "./instagram";
@@ -302,9 +303,17 @@ function createRoutes(
           ...given,
           fields: fields === undefined ? saved.fields : fieldSwitches(fields),
         };
+        const source = { path: original.path, capture };
+        const currentEtag = () =>
+          frameEtag({ source, settings: frame, width, renderer, dataDir: config.dataDir });
+        const etag = currentEtag();
+        const cacheControl = { "cache-control": "private, no-cache" };
+        if (etag !== undefined && matchesEtag(request.headers.get("if-none-match"), etag)) {
+          return new Response(null, { status: 304, headers: { ...cacheControl, etag } });
+        }
         let jpeg: Buffer;
         try {
-          jpeg = await renderer.render({ path: original.path, capture }, frame, {
+          jpeg = await renderer.render(source, frame, {
             width,
             signal: request.signal,
           });
@@ -314,9 +323,10 @@ function createRoutes(
           if (!request.signal.aborted) console.error(`A frame could not be rendered (${errorKind(error)}).`);
           return status(404, notFound);
         }
-        return new Response(new Uint8Array(jpeg), {
-          headers: { "content-type": "image/jpeg", "cache-control": "private, no-cache" },
-        });
+        const headers = new Headers({ "content-type": "image/jpeg", ...cacheControl });
+        // The font or the original may have changed under the render: no tag then, not a wrong one.
+        if (etag !== undefined && etag === currentEtag()) headers.set("etag", etag);
+        return new Response(new Uint8Array(jpeg), { headers });
       },
       { query: framePreviewQuery },
     )
