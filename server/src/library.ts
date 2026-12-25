@@ -1,6 +1,15 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  type Stats,
+  statSync,
+} from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { createFailureLog } from "./failure-log";
@@ -279,7 +288,7 @@ export function createLibrary({
     db.query(
       `INSERT INTO rejections (id, source, file_name, reason, matched_file_name, matched_select_id,
          stored_path, already_posted, rejected_at)
-       VALUES (?, ?, ?, ?, ?, (SELECT id FROM selects WHERE id = ?), ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       file.source,
@@ -328,7 +337,7 @@ export function createLibrary({
           continue;
         }
         const target = freePath(dirs.rejected, entry.name);
-        await moveFile(path, target);
+        moveFile(path, target);
         try {
           recordRejection(
             { fileName: entry.name, source: "inbox", storedPath: target, alreadyPosted: false },
@@ -337,7 +346,7 @@ export function createLibrary({
           );
         } catch (error) {
           // Unrecorded, the file goes back to be seen again by the next scan.
-          await moveFile(target, path);
+          moveFile(target, path);
           throw error;
         }
         result.rejected++;
@@ -400,7 +409,7 @@ export function createLibrary({
         case "reexport": {
           mkdirSync(dirs.held, { recursive: true });
           const held = join(dirs.held, randomUUID());
-          await moveFile(path, held);
+          moveFile(path, held);
           try {
             const rejection = recordRejection(
               { ...options, source: "upload", storedPath: held },
@@ -635,12 +644,12 @@ function freePath(dir: string, name: string): string {
 }
 
 /** Renames, or copies and removes when the target is on another filesystem. */
-async function moveFile(from: string, to: string) {
+function moveFile(from: string, to: string) {
   try {
     renameSync(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-    await copyFile(from, to);
+    copyFileSync(from, to);
     rmSync(from);
   }
 }

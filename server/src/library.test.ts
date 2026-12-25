@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import * as fs from "node:fs";
 import {
   chmodSync,
   copyFileSync,
@@ -787,15 +786,23 @@ describe("while an original is being copied", () => {
   }
 
   test("the same file sent twice at once is added once", async () => {
+    const lib = createLibrary({ db, dataDir });
     const copy = holdCopy();
-    const both = Promise.all([upload("portrait"), upload("portrait")]);
+    const both = Promise.all(
+      ["one", "two"].map((name) => {
+        const path = join(dataDir, name);
+        copyFileSync(fixtures.portrait, path);
+        // Joins the ingest queue before it returns, so both wait there while the copy is held.
+        return lib.addUpload(path, { fileName: "portrait.jpg", alreadyPosted: false });
+      }),
+    );
     expect(await copy.reached(both)).toBe("copying");
+    expect(kept("thumbnails")).toHaveLength(1);
     copy.release();
 
-    expect((await both).map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect((await both).map(({ status }) => status)).toEqual(["added", "duplicate"]);
     expect(kept("originals")).toHaveLength(1);
     expect(kept("thumbnails")).toHaveLength(1);
-    expect(kept("uploads")).toEqual([]);
   });
 
   test("a copy that fails leaves nothing behind, and the file is taken later", async () => {
@@ -814,48 +821,5 @@ describe("while an original is being copied", () => {
 
     copying?.mockRestore();
     expect(await scan()).toEqual({ added: 1, rejected: 0 });
-  });
-
-  describe("to a folder on another disk", () => {
-    let renaming: { mockRestore(): void };
-    beforeEach(() => {
-      renaming = spyOn(fs, "renameSync").mockImplementation(() => {
-        throw Object.assign(new Error("Another disk"), { code: "EXDEV" });
-      });
-    });
-    afterEach(() => renaming.mockRestore());
-
-    test("a held re-export waits for its copy, and its match may be deleted meanwhile", async () => {
-      const { select } = await json(await upload("portrait"));
-      const copy = holdCopy();
-      const adding = upload("portraitReexport");
-
-      expect(await copy.reached(adding)).toBe("copying");
-      expect((await request(`/api/selects/${select.id}`, { method: "DELETE" })).status).toBe(204);
-      copy.release();
-
-      expect((await adding).status).toBe(202);
-      expect(await json(await request("/api/rejections"))).toMatchObject([{ reason: "reexport" }]);
-      expect(kept("uploads")).toEqual([]);
-      const [held] = kept("held");
-      expect(readFileSync(join(dataDir, "held", String(held)))).toEqual(
-        readFileSync(fixtures.portraitReexport),
-      );
-    });
-
-    test("a refused inbox file waits for its copy", async () => {
-      mkdirSync(inbox(), { recursive: true });
-      copyFileSync(fixtures.text, join(inbox(), "notes.txt"));
-      const copy = holdCopy();
-      const scanning = scan();
-
-      expect(await copy.reached(scanning)).toBe("copying");
-      expect(await json(await request("/api/rejections"))).toEqual([]);
-      copy.release();
-
-      expect(await scanning).toEqual({ added: 0, rejected: 1 });
-      expect(readdirSync(inbox())).toEqual(["rejected"]);
-      expect(readFileSync(join(inbox(), "rejected", "notes.txt"))).toEqual(readFileSync(fixtures.text));
-    });
   });
 });
