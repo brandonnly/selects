@@ -254,6 +254,25 @@ describe("the schedule", () => {
   });
 });
 
+test("the first tick after a long stop checks the pool once, counting it, and tells it is low once", async () => {
+  await addSelect("portrait");
+  await send("PUT", "/api/notifications/webhook", { url: "https://example.invalid/hook" });
+  await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 0 });
+  await app.scheduler.tick();
+  const pools: string[] = [];
+  const query = db.query.bind(db);
+  spyOn(db, "query").mockImplementation(((sql: string) => {
+    if (/^SELECT (id|COUNT\(\*\) AS n) FROM \(/.test(sql)) pools.push(sql.slice(0, 15));
+    return query(sql);
+  }) as typeof db.query);
+  clock.advance(29 * 24 * 60 * 60 * 1000);
+  await app.scheduler.tick();
+  expect(pools).toEqual(["SELECT COUNT(*)"]);
+  expect((await request("/api/schedule")).body.history).toHaveLength(20);
+  const { recent } = (await request("/api/notifications")).body;
+  expect(recent).toEqual([expect.objectContaining({ event: "pool", outcome: "would-send" })]);
+});
+
 test("the schedule is read in as many statements however many selects the pool holds", async () => {
   const query = spyOn(db, "query");
   const read = async () => {

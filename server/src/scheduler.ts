@@ -106,7 +106,7 @@ export type SchedulerOptions = {
   /** Draws each slot's spread and random picks. Default: Math.random. */
   random?: () => number;
   /** Told about each slot that came round. Issue #10 sends notifications from here. */
-  notify?: (event: ScheduleEvent) => void;
+  notify?: (events: ScheduleEvent[]) => void;
   /** How often the timer calls `tick`. Default: `SCHEDULE_INTERVAL_MS`. */
   intervalMs?: number;
 };
@@ -357,12 +357,14 @@ export function createScheduler(options: SchedulerOptions) {
     const insert = db.query(
       `INSERT OR IGNORE INTO slot_runs (slot_id, date, slot_at, due_at, state) VALUES (?, ?, ?, ?, 'planned')`,
     );
-    for (const found of occurrences(schedule.slots, schedule.timeZone, from, now + LOOKAHEAD)) {
-      const slot = schedule.slots.find((s) => s.id === found.slotId);
-      // A slot never posts for a time before it was added or last changed.
-      if (slot === undefined || found.at < slot.since) continue;
-      insert.run(found.slotId, found.date, found.at, found.at + drawSpread(slot));
-    }
+    db.transaction(() => {
+      for (const found of occurrences(schedule.slots, schedule.timeZone, from, now + LOOKAHEAD)) {
+        const slot = schedule.slots.find((s) => s.id === found.slotId);
+        // A slot never posts for a time before it was added or last changed.
+        if (slot === undefined || found.at < slot.since) continue;
+        insert.run(found.slotId, found.date, found.at, found.at + drawSpread(slot));
+      }
+    })();
   }
 
   /**
@@ -469,6 +471,7 @@ export function createScheduler(options: SchedulerOptions) {
       }
     };
     let swapped = false;
+    const changes: [string | null, Run["picked"], string, string][] = [];
     for (const row of rows) {
       let selectId: string | null = null;
       let picked: Run["picked"] = null;
@@ -500,7 +503,7 @@ export function createScheduler(options: SchedulerOptions) {
         }
       }
       if (selectId !== row.select_id || picked !== row.picked) {
-        update.run(selectId, picked, row.slot_id, row.date);
+        changes.push([selectId, picked, row.slot_id, row.date]);
       }
       if (selectId !== null) {
         taken.add(selectId);
@@ -508,14 +511,14 @@ export function createScheduler(options: SchedulerOptions) {
         if (found !== undefined) ahead.unshift(found);
       }
     }
+    db.transaction(() => {
+      for (const change of changes) update.run(...change);
+    })();
     return swapped;
   }
 
-  const finish = (
-    row: RunRow,
-    state: RunState,
-    fields: { note?: string | null; postId?: string | null; selectId?: string | null } = {},
-  ) => {
+  type Outcome = { note?: string | null; postId?: string | null; selectId?: string | null };
+  const writeOutcome = (row: RunRow, state: RunState, fields: Outcome): ScheduleEvent[] => {
     db.query(
       "UPDATE slot_runs SET state = ?, note = ?, post_id = ?, select_id = ? WHERE slot_id = ? AND date = ?",
     ).run(
@@ -527,9 +530,21 @@ export function createScheduler(options: SchedulerOptions) {
       row.date,
     );
     const done = runRow(row.slot_id, row.date);
-    if (done !== null && state !== "planned" && state !== "posting" && state !== "skipped") {
-      notify({ kind: state, run: toRun(done) });
-    }
+    if (done === null || state === "planned" || state === "posting" || state === "skipped") return [];
+    return [{ kind: state, run: toRun(done) }];
+  };
+  const finish = (row: RunRow, state: RunState, fields: Outcome = {}) => {
+    const events = writeOutcome(row, state, fields);
+    if (events.length > 0) notify(events);
+  };
+  const finishAll = (rows: RunRow[], outcome: (row: RunRow) => { state: RunState; note: string }) => {
+    const events = db.transaction(() =>
+      rows.flatMap((row) => {
+        const { state, note } = outcome(row);
+        return writeOutcome(row, state, { note });
+      }),
+    )();
+    if (events.length > 0) notify(events);
   };
 
   /**
@@ -555,22 +570,24 @@ export function createScheduler(options: SchedulerOptions) {
     const lateState = running ? "late" : "missed";
     const pastGrace = running ? LATE_PAST_GRACE : MISSED_PAST_GRACE;
     if (paused()) {
-      for (const row of due) {
-        if (withinGrace(row)) finish(row, "paused", { note: "Posting was paused." });
-        else finish(row, lateState, { note: pastGrace });
-      }
+      finishAll(due, (row) =>
+        withinGrace(row)
+          ? { state: "paused", note: "Posting was paused." }
+          : { state: lateState, note: pastGrace },
+      );
       return;
     }
     const timely = due.filter(onTime);
     const late = due.filter((row) => !onTime(row));
     // Of the late slots, the latest within grace posts, unless one on time posts instead.
     const survivor = timely.length === 0 ? late.filter(withinGrace).at(-1) : undefined;
-    for (const row of late) {
-      if (row === survivor) continue;
-      finish(row, lateState, {
+    finishAll(
+      late.filter((row) => row !== survivor),
+      (row) => ({
+        state: lateState,
         note: withinGrace(row) ? (running ? LATE_STACKED : MISSED_STACKED) : pastGrace,
-      });
-    }
+      }),
+    );
     for (const row of survivor === undefined ? timely : [survivor]) {
       const current = ready(row);
       if (current === undefined) continue;
