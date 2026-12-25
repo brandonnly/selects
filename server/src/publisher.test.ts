@@ -41,6 +41,7 @@ let library: Library;
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "selects-publisher-"));
   db = openDatabase(dataDir, migrations);
+  db.run("PRAGMA synchronous = OFF");
   clock = createFakeClock();
   instagram = createFakeInstagram({ clock });
   fakeBucket = createFakeBucket();
