@@ -72,14 +72,14 @@ export type IngestOptions = {
 
 type Match = { fileName: string; selectId: string | null };
 
+/** Lets the sender tell a photo it has just added, whose answer was lost, from an older one. */
+export type EarlierUpload = { select: Select; addedMsAgo: number };
+
 export type IngestResult =
   | { status: "added"; select: Select }
   | { status: "unsupported" }
   | { status: "duplicate"; match: Match; markedPosted: boolean }
   | { status: "reexport"; match: Match };
-
-/** Lets the sender tell a photo it has just added, whose answer was lost, from an older one. */
-export type EarlierUpload = { select: Select; addedMsAgo: number };
 
 export type UploadResult =
   | { status: "added"; select: Select }
