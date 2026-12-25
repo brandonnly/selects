@@ -20,6 +20,19 @@ export function previewUrl(selectId: string, settings: FrameSettings, width: num
   return `/api/selects/${encodeURIComponent(selectId)}/frame?${params}`;
 }
 
+export function loadImage(url: string, onLoad: () => void, onError: () => void): () => void {
+  const image = new Image();
+  image.onload = onLoad;
+  image.onerror = onError;
+  image.src = url;
+  return () => {
+    image.onload = null;
+    image.onerror = null;
+    // Without this the browser finishes a request nobody wants, and the server renders it.
+    image.src = "";
+  };
+}
+
 /** Calls `run` once the calls have stopped for `ms`, with the last call's arguments. */
 export function debounce<Args extends unknown[]>(run: (...args: Args) => void, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;

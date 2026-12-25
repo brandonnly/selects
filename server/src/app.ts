@@ -304,8 +304,12 @@ function createRoutes(
           fields: fields === undefined ? saved.fields : fieldSwitches(fields),
         };
         const source = { path: original.path, capture };
+        const { border, color, typeface, coordinateFormat } = preview;
+        const draft = [fields, border, color, typeface, coordinateFormat].every(
+          (value) => value !== undefined,
+        );
         const currentEtag = () =>
-          frameEtag({ source, settings: frame, width, renderer, dataDir: config.dataDir });
+          frameEtag({ source, settings: frame, width, draft, renderer, dataDir: config.dataDir });
         const etag = currentEtag();
         const cacheControl = { "cache-control": "private, no-cache" };
         if (etag !== undefined && matchesEtag(request.headers.get("if-none-match"), etag)) {
@@ -315,6 +319,7 @@ function createRoutes(
         try {
           jpeg = await renderer.render(source, frame, {
             width,
+            draft,
             signal: request.signal,
           });
         } catch (error) {
