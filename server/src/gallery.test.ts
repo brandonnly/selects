@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -1047,5 +1047,235 @@ describe("what an entry says", () => {
     const [entry] = manifest()?.posts ?? [];
     expect(entry?.altText).toBe("");
     expect(entry?.caption).toBe("Fixture Optics FX-3 · Fixture 85mm F1.8\n\n#film");
+  });
+});
+
+describe("what may be shown, read for every post at once", () => {
+  const HERE = { latitude: 10.5, longitude: -40.25 };
+  const ELSEWHERE = { latitude: -12.5, longitude: -25.75 };
+
+  /** A select as the database holds it, with no file: nothing here renders one. */
+  function insertSelect(id: string, at: typeof HERE | null = HERE) {
+    db.query(
+      `INSERT INTO selects (id, file_name, source, format, bytes, width, height, latitude, longitude, added_at)
+       VALUES (?, ?, 'upload', 'jpeg', 1000, 800, 1000, ?, ?, '2026-01-01T00:00:00Z')`,
+    ).run(id, `${id}.jpg`, at?.latitude ?? null, at?.longitude ?? null);
+  }
+
+  /** A post of these selects already in the gallery, with its images in the bucket. */
+  function insertListed(parts: ReturnType<typeof setup>, id: string, selectIds: string[]) {
+    db.query(
+      `INSERT INTO posts (id, state, mode, caption, alt_text, withheld_caption, withheld_alt_text, capture,
+         created_at, published_at, to_gallery)
+       VALUES (?, 'published', 'fake', 'With the location', '', 'Without it', '', ?, ?, ?, 1)`,
+    ).run(id, JSON.stringify(selectIds.map((s) => parts.captures.published(s))), clock.now(), clock.now());
+    // Stored last first, so only `position` gives the order.
+    for (const [position, selectId] of [...selectIds.entries()].reverse()) {
+      db.query("INSERT INTO post_selects (post_id, position, select_id) VALUES (?, ?, ?)").run(
+        id,
+        position,
+        selectId,
+      );
+    }
+    db.query(
+      `INSERT INTO gallery_posts (post_id, mode, state, image_key, image_width, image_height, frame_key, added_at)
+       VALUES (?, 'fake', 'written', ?, 800, 1000, ?, ?)`,
+    ).run(id, `gallery/${id}.jpg`, `frames/${id}.jpg`, clock.now());
+    const image = { bytes: new Uint8Array([1]), contentType: "image/jpeg", headers: {} };
+    fakeBucket.objects.set(`gallery/${id}.jpg`, image);
+    fakeBucket.objects.set(`frames/${id}.jpg`, image);
+  }
+
+  const entryOf = (postId: string) => manifest()?.posts.find((post) => post.id === postId);
+  const hasFrame = (postId: string) => fakeBucket.objects.has(`frames/${postId}.jpg`);
+  const expectShown = (postId: string) => {
+    expect(entryOf(postId)).toMatchObject({ location: HERE, caption: "With the location" });
+    expect(entryOf(postId)?.images.framed).not.toBeNull();
+    expect(hasFrame(postId)).toBe(true);
+  };
+  const expectWithheld = (postId: string) => {
+    expect(entryOf(postId)).toMatchObject({
+      location: null,
+      caption: "Without it",
+      images: { framed: null },
+    });
+    expect(hasFrame(postId)).toBe(false);
+  };
+
+  test("a post is judged by its first select, withheld once that is deleted whatever the next one gives", async () => {
+    const parts = setup();
+    for (const id of ["first", "second", "kept", "other"]) insertSelect(id);
+    insertListed(parts, "first-deleted", ["first", "second"]);
+    insertListed(parts, "second-deleted", ["kept", "other"]);
+    await parts.gallery.runDue();
+    expectShown("first-deleted");
+    expectShown("second-deleted");
+
+    library.remove("first");
+    library.remove("other");
+    await parts.gallery.runDue();
+
+    // The second select still gives the very coordinates the post was sent with.
+    expect(parts.captures.published("second")).toMatchObject(HERE);
+    expectWithheld("first-deleted");
+    expectShown("second-deleted");
+  });
+
+  const changes: Record<string, (parts: ReturnType<typeof setup>) => void> = {
+    "its location is hidden": ({ captures }) => {
+      captures.save("changed", { edits: {}, locationHidden: true });
+    },
+    "its coordinates are moved": ({ captures }) => {
+      captures.save("changed", { edits: { coordinates: ELSEWHERE }, locationHidden: false });
+    },
+    "its coordinates are cleared": ({ captures }) => {
+      captures.save("changed", { edits: { coordinates: null }, locationHidden: false });
+    },
+    "the edit of its coordinates cannot be read": () => {
+      db.query(
+        "INSERT INTO capture_edits (select_id, field, value) VALUES ('changed', 'coordinates', '{')",
+      ).run();
+    },
+    "it is deleted": () => {
+      library.remove("changed");
+    },
+  };
+  for (const [change, make] of Object.entries(changes)) {
+    test(`only the post of the select changed is withheld on the next run once ${change}`, async () => {
+      const parts = setup();
+      insertSelect("changed");
+      insertSelect("same");
+      insertListed(parts, "changed-post", ["changed"]);
+      insertListed(parts, "same-post", ["same"]);
+      await parts.gallery.runDue();
+      expectShown("changed-post");
+      expect(parts.gallery.view().posts.map((post) => post.state)).toEqual(["listed", "listed"]);
+
+      make(parts);
+
+      // A view reads it afresh: what the bucket holds is already known to be out of date.
+      expect(parts.gallery.view().posts.map((post) => post.state)).toEqual(["writing", "writing"]);
+      await parts.gallery.runDue();
+      expectWithheld("changed-post");
+      expectShown("same-post");
+    });
+  }
+
+  test("a zone added withholds a post sent from inside it, or whose select was taken inside it, and no other", async () => {
+    const parts = setup();
+    const FAR = { latitude: 50, longitude: 50 };
+    insertSelect("inside");
+    insertSelect("outside", ELSEWHERE);
+    insertSelect("edited-in", ELSEWHERE);
+    parts.captures.save("edited-in", { edits: { coordinates: HERE }, locationHidden: false });
+    // Taken inside, and posted with coordinates edited to a place outside.
+    insertSelect("edited-out");
+    parts.captures.save("edited-out", { edits: { coordinates: FAR }, locationHidden: false });
+    for (const id of ["inside", "outside", "edited-in", "edited-out"]) insertListed(parts, id, [id]);
+    await parts.gallery.runDue();
+    expect(entryOf("edited-out")?.location).toEqual(FAR);
+
+    parts.zones.add({ ...HERE, radiusMetres: 1000 });
+    await parts.gallery.runDue();
+
+    for (const id of ["inside", "edited-in", "edited-out"]) expectWithheld(id);
+    expect(entryOf("outside")?.location).toEqual(ELSEWHERE);
+    expect(hasFrame("outside")).toBe(true);
+  });
+
+  test("a location hidden while the manifest is being stored is withheld by the next run, not lost", async () => {
+    let during = () => {};
+    const parts = setup({
+      wrapBucket: (bucket) => ({
+        ...bucket,
+        putObject: async (...args) => {
+          during();
+          await bucket.putObject(...args);
+        },
+      }),
+    });
+    insertSelect("a");
+    insertListed(parts, "a-post", ["a"]);
+    during = () => {
+      during = () => {};
+      parts.captures.save("a", { edits: {}, locationHidden: true });
+    };
+
+    await parts.gallery.runDue();
+    // The manifest stored lists the framed image, so it stays until one without it is stored.
+    expectShown("a-post");
+
+    await parts.gallery.runDue();
+    expectWithheld("a-post");
+  });
+
+  test("a framed image withheld since stays while the manifest that lists it cannot be replaced", async () => {
+    const failing = { on: false, match: (key: string) => key === "posts.json" };
+    const parts = setup({ wrapBucket: failingObjects(failing) });
+    insertSelect("a");
+    insertListed(parts, "a-post", ["a"]);
+    await parts.gallery.runDue();
+
+    parts.captures.save("a", { edits: {}, locationHidden: true });
+    failing.on = true;
+    await parts.gallery.runDue();
+    expectShown("a-post");
+
+    failing.on = false;
+    clock.advance(60 * 1000);
+    await parts.gallery.runDue();
+    expectWithheld("a-post");
+  });
+
+  test("gives each select what `published` gives it, and leaves out one that does not exist", () => {
+    const { captures, zones } = setup();
+    const ids = ["plain", "hidden", "zoned", "edited", "cleared", "unreadable", "no-location"];
+    for (const id of ids) insertSelect(id, id === "no-location" ? null : id === "zoned" ? ELSEWHERE : HERE);
+    captures.save("hidden", { edits: { camera: "Edited Camera" }, locationHidden: true });
+    captures.save("edited", {
+      edits: { coordinates: { latitude: 1, longitude: 2 }, iso: 800 },
+      locationHidden: false,
+    });
+    captures.save("cleared", { edits: { coordinates: null }, locationHidden: false });
+    db.query(
+      "INSERT INTO capture_edits (select_id, field, value) VALUES ('unreadable', 'coordinates', '{')",
+    ).run();
+    zones.add({ ...ELSEWHERE, radiusMetres: 1000 });
+
+    const all = captures.publishedAll([...ids, "missing"]);
+
+    expect([...all.keys()].sort()).toEqual([...ids].sort());
+    for (const id of ids) expect({ id, ...all.get(id) }).toEqual({ id, ...captures.published(id) } as never);
+    expect(all.get("plain")).toMatchObject(HERE);
+    expect(all.get("unreadable")).toMatchObject({ latitude: null, longitude: null });
+  });
+
+  test("takes as many statements, with nothing bound per post, however many posts there are", async () => {
+    const parts = setup();
+    const add = (from: number, to: number) => {
+      for (let n = from; n < to; n++) {
+        insertSelect(`s${n}`);
+        insertSelect(`t${n}`);
+        parts.captures.save(`s${n}`, { edits: { iso: 200 }, locationHidden: false });
+        insertListed(parts, `p${n}`, [`s${n}`, `t${n}`]);
+      }
+    };
+    const query = spyOn(db, "query");
+    // Run twice, as the first run after a change writes: this is the run that finds nothing to do.
+    const statements = async () => {
+      await parts.gallery.runDue();
+      query.mockClear();
+      await parts.gallery.runDue();
+      const run = query.mock.calls.map(([sql]) => sql);
+      query.mockClear();
+      expect(new Set(parts.gallery.view().posts.map((post) => post.state))).toEqual(new Set(["listed"]));
+      return { run, view: query.mock.calls.map(([sql]) => sql) };
+    };
+    add(0, 1);
+    const one = await statements();
+    add(1, 30);
+
+    // The same text too: a list of placeholders would grow with the posts.
+    expect(await statements()).toEqual(one);
   });
 });
