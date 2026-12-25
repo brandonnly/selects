@@ -80,7 +80,7 @@ engine-build)
 podman)
   podman --version
   for f in Dockerfile.before Dockerfile; do
-    if podman build --format docker -q -t p-$f -f $f . >/tmp/pb 2>&1; then echo "PODMAN build $f: ok"; else echo "PODMAN build $f: FAILED $(tail -c 400 /tmp/pb)"; fi
+    if podman build --format docker -q -f $f . >/tmp/pb 2>&1; then echo "PODMAN build $f: ok"; else echo "PODMAN build $f: FAILED $(tail -c 400 /tmp/pb)"; fi
   done
   docker save selects:after | podman load -q
   podman run -d --name pm docker.io/library/selects:after >/dev/null; sleep 3
