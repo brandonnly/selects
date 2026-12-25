@@ -13,7 +13,7 @@ import { openDatabase } from "./db";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
 import { createFakeInstagram, type FakeInstagram } from "./fake-instagram";
 import { type FixtureName, generateFixtures } from "./fixtures";
-import { createFrameRenderer } from "./frame";
+import { createFrameOnceRenderer } from "./frame-once";
 import { createInstagramApi, type InstagramApi } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
 import { createLibrary, type Library } from "./library";
@@ -41,6 +41,7 @@ let library: Library;
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "selects-publisher-"));
   db = openDatabase(dataDir, migrations);
+  db.run("PRAGMA synchronous = OFF");
   clock = createFakeClock();
   instagram = createFakeInstagram({ clock });
   fakeBucket = createFakeBucket();
@@ -87,7 +88,7 @@ function setup(
   const bucket = createBucket(
     new BucketSettings(fakeBucket.endpoint, fakeBucket.name, "auto", options.publicBaseUrl, FAKE_BUCKET_KEYS),
   );
-  const renderer = createFrameRenderer({ dataDir });
+  const renderer = createFrameOnceRenderer({ dataDir });
   const publisher = createPublisher({
     db,
     dataDir,
