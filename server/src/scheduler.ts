@@ -155,6 +155,11 @@ const RUNNING_WITHIN = 10;
 /** How many times a hashtag set is drawn for a post before its select is taken as not postable. */
 const HASHTAG_DRAWS = 8;
 
+/**
+ * How old the stored time of the last tick may grow before a tick writes it again (ADR 0011): each
+ * write is flushed to disk.
+ */
+const TICK_WRITTEN_EVERY = 5 * MINUTE;
 /** How far ahead next up is chosen. */
 const LOOKAHEAD = DAY;
 /** Slots that came round are kept this long. */
@@ -717,6 +722,18 @@ export function createScheduler(options: SchedulerOptions) {
     );
   }
 
+  /**
+   * Stores that a tick ran, for `plan` to look back from after a stop. An older time only makes it
+   * look back further, over runs already recorded, so it is written only once the stored one is a
+   * few minutes old. One ahead of the clock, which was set back, is written again at once: `plan`
+   * would not look back to the last tick until the clock passed it.
+   */
+  const storeTick = (at: number) => {
+    const ticked = readSetting<number>("scheduleTickedAt");
+    if (ticked !== undefined && ticked <= at && at - ticked < TICK_WRITTEN_EVERY) return;
+    writeSetting("scheduleTickedAt", at);
+  };
+
   /** When this process last finished a tick. */
   let lastTick: number | undefined;
   let running: Promise<void> | undefined;
@@ -727,13 +744,13 @@ export function createScheduler(options: SchedulerOptions) {
     const last = lastTick;
     const running = last !== undefined && now - last <= RUNNING_WITHIN * interval;
     plan(now);
-    writeSetting("scheduleTickedAt", now);
+    storeTick(now);
     // Settles what is missed or paused first, then plans again before each slot posts.
     await fire(now, running);
     replan();
     prune(now);
     // Posting may take minutes: the next tick counts from the end of this one.
-    writeSetting("scheduleTickedAt", clock.now());
+    storeTick(clock.now());
     lastTick = clock.now();
   }
 
