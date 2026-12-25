@@ -41,14 +41,14 @@ export function LibraryScreen() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [runBatch] = useState(() => createBatches(PARALLEL_UPLOADS));
   const refreshTurn = useRef(0);
-  const refreshing = useRef(0);
+  const refreshing = useRef<number>(undefined);
   /** What uploads answered since the newest refresh began, which its answer may not have. */
   const answered = useRef<UploadResponse[]>([]);
 
   const refresh = useCallback(async () => {
     // Only the newest answer is shown: an older one arriving late would drop what was added since.
     const turn = ++refreshTurn.current;
-    refreshing.current++;
+    refreshing.current = turn;
     answered.current = [];
     try {
       const [library, rejected, privacyZones] = await Promise.all([
@@ -69,7 +69,7 @@ export function LibraryScreen() {
     } catch {
       if (turn === refreshTurn.current) setLoadError(true);
     } finally {
-      refreshing.current--;
+      if (refreshing.current === turn) refreshing.current = undefined;
     }
   }, []);
 
@@ -90,7 +90,7 @@ export function LibraryScreen() {
       pollWhileVisible(async () => {
         const answer = await api.library.newest.get().catch(() => undefined);
         // Another refresh would take the place of one under way, which on a slow connection never ends.
-        if (refreshing.current > 0) return;
+        if (refreshing.current !== undefined) return;
         if (answer?.data && isBehind(shown.current, answer.data)) void refresh();
       }, INBOX_POLL_MS),
     [refresh],

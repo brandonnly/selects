@@ -10,6 +10,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   truncateSync,
@@ -918,6 +919,29 @@ describe("the inbox", () => {
         expect(await looked.lookInInbox()).toEqual(ADDED);
       } finally {
         chmodSync(thumbnails, 0o700);
+        said.mockRestore();
+      }
+    });
+
+    test("does not hold a file back for the one it replaced while that was read", async () => {
+      const said = spyOn(console, "error").mockImplementation(() => {});
+      const replacement = join(dataDir, "replacement");
+      copyFileSync(fixtures.square, replacement);
+      const digest = Bun.CryptoHasher.prototype.digest;
+      const hash = spyOn(Bun.CryptoHasher.prototype, "digest").mockImplementationOnce(function (
+        this: Bun.CryptoHasher,
+      ) {
+        renameSync(replacement, join(inbox(), "photo"));
+        return Reflect.apply(digest, this, ["hex"]);
+      } as typeof digest);
+      try {
+        drop("portrait", "photo");
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(NOTHING);
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(ADDED);
+      } finally {
+        hash.mockRestore();
         said.mockRestore();
       }
     });

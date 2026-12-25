@@ -339,11 +339,13 @@ export function createLibrary({
     }
     for (const entry of files) {
       const path = join(dirs.inbox, entry.name);
+      let triedAtChange: number | undefined;
       // One file that fails stays for the next scan and never holds up the rest.
       try {
         // The change time, which every write moves and no copier can set: a file still being
         // written is left alone even when the copier kept the photo's old modified time.
         const file = await stat(path);
+        triedAtChange = file.ctimeMs;
         const failed = failedAtChange.get(entry.name);
         if (!everything && failed?.ctimeMs === file.ctimeMs && now < failed.retryAt) continue;
         if (inboxSettleMs > 0 && file.ctimeMs > settled) continue;
@@ -384,10 +386,7 @@ export function createLibrary({
         stuck.ended(entry.name);
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
-        failedAtChange.set(entry.name, {
-          ctimeMs: (await stat(path).catch(() => undefined))?.ctimeMs,
-          retryAt: clock.now() + INBOX_RETRY_MS,
-        });
+        failedAtChange.set(entry.name, { ctimeMs: triedAtChange, retryAt: clock.now() + INBOX_RETRY_MS });
       }
     }
     stuck.say();
