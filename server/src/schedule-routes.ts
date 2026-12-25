@@ -69,7 +69,7 @@ export function scheduleRoutes({ scheduler, library, captures, settings }: Sched
     problems: scheduler.problems(),
     /** Selects slots pass over until they are fixed, with why. */
     attention: scheduler.attention(),
-    poolSize: library.pool().length,
+    poolSize: library.poolSize(),
   });
 
   // The owner's view, as the Library shows it.

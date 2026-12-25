@@ -428,6 +428,16 @@ export function createLibrary({
       return db.query<SelectRow, []>(`SELECT * ${FROM_POOL}`).all().map(toSelect);
     },
 
+    /** The first ID `pool` lists, or undefined when the pool is empty. */
+    poolHead(): string | undefined {
+      return db.query<{ id: string }, []>(`SELECT id ${FROM_POOL} LIMIT 1`).get()?.id;
+    },
+
+    /** How many selects are in the pool. */
+    poolSize(): number {
+      return db.query<{ n: number }, []>(`SELECT COUNT(*) AS n ${FROM_POOL}`).get()?.n ?? 0;
+    },
+
     get(id: string): Select | undefined {
       const found = selectRow(id);
       return found === null ? undefined : toSelect(found);
