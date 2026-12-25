@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { placeAfterKey, placesToDraw, stretchInView } from "./strip";
+import { placeAfterKey, placesToDraw, stretchInView, stretchToSnap } from "./strip";
 
 describe("stretchInView", () => {
   const width = 354;
@@ -20,9 +20,17 @@ describe("stretchInView", () => {
   });
 });
 
+describe("stretchToSnap", () => {
+  test("reaches at least 100 photos past those drawn, and stays the same while a fling redraws them", () => {
+    expect(stretchToSnap({ from: 0, to: 12 })).toEqual({ from: -100, to: 200 });
+    expect(stretchToSnap({ from: 204, to: 234 })).toEqual({ from: 100, to: 400 });
+    expect(stretchToSnap({ from: 210, to: 240 })).toEqual(stretchToSnap({ from: 204, to: 234 }));
+  });
+});
+
 describe("placesToDraw", () => {
-  test("keeps a far place and some beside it, in the order of the list", () => {
-    expect(placesToDraw({ from: 0, to: 3 }, [40], 50)).toEqual([0, 1, 2, 36, 37, 38, 39, 40, 41, 42, 43, 44]);
+  test("keeps far places, in the order of the list", () => {
+    expect(placesToDraw({ from: 6, to: 9 }, [40, 2], 50)).toEqual([2, 6, 7, 8, 40]);
   });
 
   test("draws a kept place in the stretch once, and none the list lacks", () => {

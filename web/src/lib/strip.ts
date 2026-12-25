@@ -1,7 +1,7 @@
 export type Stretch = { from: number; to: number };
 
 const STEP = 6;
-const BESIDE_KEPT = 4;
+const SNAP_STEP = 100;
 
 export function stretchInView(strip: { scrolled: number; width: number; pitch: number }): Stretch {
   const { scrolled, width, pitch } = strip;
@@ -11,14 +11,23 @@ export function stretchInView(strip: { scrolled: number; width: number; pitch: n
   };
 }
 
-export function placesToDraw({ from, to }: Stretch, kept: number[], count: number): number[] {
-  const places = new Set<number>();
-  const draw = (first: number, end: number) => {
-    for (let place = Math.max(0, first); place < Math.min(end, count); place++) places.add(place);
+/** Well past the photos drawn: a fling heads for a snap point that exists when the finger lifts. */
+export function stretchToSnap({ from, to }: Stretch): Stretch {
+  return {
+    from: Math.floor(from / SNAP_STEP) * SNAP_STEP - SNAP_STEP,
+    to: Math.ceil(to / SNAP_STEP) * SNAP_STEP + SNAP_STEP,
   };
-  draw(from, to);
-  // The strip snaps only to drawn photos, so a kept one needs some beside it to settle where it should.
-  for (const place of kept) if (place >= 0) draw(place - BESIDE_KEPT, place + BESIDE_KEPT + 1);
+}
+
+export function placesIn({ from, to }: Stretch, count: number): number[] {
+  const places: number[] = [];
+  for (let place = Math.max(0, from); place < Math.min(to, count); place++) places.push(place);
+  return places;
+}
+
+export function placesToDraw(stretch: Stretch, kept: number[], count: number): number[] {
+  const places = new Set(kept.filter((place) => place >= 0 && place < count));
+  for (const place of placesIn(stretch, count)) places.add(place);
   return [...places].sort((a, b) => a - b);
 }
 

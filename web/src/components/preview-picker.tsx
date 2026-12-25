@@ -1,11 +1,12 @@
 import type { Select } from "@selects/server";
 import { type KeyboardEvent, memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { placeAfterKey, placesToDraw, stretchInView } from "@/lib/strip";
+import { placeAfterKey, placesIn, placesToDraw, stretchInView, stretchToSnap } from "@/lib/strip";
 
 const PHOTO_REM = 3.5;
 const GAP_REM = 0.375;
 const PITCH_REM = PHOTO_REM + GAP_REM;
+const SNAP_BESIDE_CHOSEN = 4;
 
 type Props = {
   selects: Select[];
@@ -52,7 +53,9 @@ export const PreviewPicker = memo(function PreviewPicker({ selects, chosen, onCh
     strip.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
   };
 
-  const kept = [chosen, view.focused].map((id) => selects.findIndex((select) => select.id === id));
+  const placeOf = (id: string | undefined) => selects.findIndex((select) => select.id === id);
+  const chosenPlace = placeOf(chosen);
+  const snap = stretchToSnap(view);
 
   return (
     <fieldset className="min-w-0">
@@ -62,13 +65,19 @@ export const PreviewPicker = memo(function PreviewPicker({ selects, chosen, onCh
           className="relative h-16 shrink-0 bg-[linear-gradient(to_right,var(--muted)_3.5rem,transparent_3.5rem)] bg-size-[3.875rem_100%]"
           style={{ width: `${count * PITCH_REM}rem` }}
         >
-          {placesToDraw(view, kept, count).map((place) => {
+          <SnapPoints from={snap.from} to={snap.to} count={count} />
+          <SnapPoints
+            from={chosenPlace - SNAP_BESIDE_CHOSEN}
+            to={chosenPlace + SNAP_BESIDE_CHOSEN + 1}
+            count={count}
+          />
+          {placesToDraw(view, [chosenPlace, placeOf(view.focused)], count).map((place) => {
             const select = selects[place] as Select;
             return (
               <label
                 key={select.id}
                 style={{ left: `${place * PITCH_REM}rem` }}
-                className="absolute top-0 h-16 w-14 cursor-pointer snap-start scroll-ml-1.5 overflow-hidden bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+                className="absolute top-0 h-16 w-14 cursor-pointer overflow-hidden bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
               >
                 <input
                   type="radio"
@@ -94,4 +103,22 @@ export const PreviewPicker = memo(function PreviewPicker({ selects, chosen, onCh
       </div>
     </fieldset>
   );
+});
+
+const SnapPoints = memo(function SnapPoints({
+  from,
+  to,
+  count,
+}: {
+  from: number;
+  to: number;
+  count: number;
+}) {
+  return placesIn({ from, to }, count).map((place) => (
+    <span
+      key={place}
+      style={{ left: `${place * PITCH_REM}rem` }}
+      className="absolute top-0 size-px snap-start scroll-ml-1.5"
+    />
+  ));
 });
