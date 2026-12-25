@@ -461,3 +461,90 @@ describe("post now", () => {
     expect((await request("/api/pool")).body).toEqual([id]);
   });
 });
+
+describe("the list of posts", () => {
+  /** A post as the database holds it, with its selects in the order given. */
+  function insertPost(id: string, state: string, createdAt: number, selectIds: string[]) {
+    db.query(
+      "INSERT INTO posts (id, state, caption, alt_text, capture, created_at) VALUES (?, ?, '', '', '[]', ?)",
+    ).run(id, state, createdAt);
+    // Stored last first, so only `position` gives the order.
+    for (const [position, selectId] of [...selectIds.entries()].reverse()) {
+      db.query("INSERT INTO post_selects (post_id, position, select_id) VALUES (?, ?, ?)").run(
+        id,
+        position,
+        selectId,
+      );
+    }
+  }
+
+  test("gives each post its own selects in order, without those deleted since", async () => {
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+    const c = await addSelect("square");
+    const deleted = await addSelect("noExif");
+    insertPost("several", "published", 1, [c, deleted, a, b]);
+    insertPost("emptied", "failed", 2, [deleted]);
+    insertPost("one", "failed", 3, [b]);
+    insertPost("dry-several", "dry-run", 4, [b, deleted, c, a]);
+    insertPost("dry-emptied", "dry-run", 5, [deleted]);
+    db.query("DELETE FROM selects WHERE id = ?").run(deleted);
+
+    const { body } = await request("/api/posts");
+
+    const selectIds = (posts: Body[]) => posts.map((post) => [post.id, post.selectIds]);
+    expect(selectIds(body.posts)).toEqual([
+      ["one", [b]],
+      ["emptied", []],
+      ["several", [c, a, b]],
+    ]);
+    expect(selectIds(body.dryRuns)).toEqual([
+      ["dry-emptied", []],
+      ["dry-several", [b, c, a]],
+    ]);
+    for (const post of [...body.posts, ...body.dryRuns]) {
+      expect((await request(`/api/posts/${post.id}`)).body).toEqual(post);
+    }
+  });
+
+  test("is newest first, and of posts made at one moment the last recorded first", async () => {
+    const id = await addSelect("portrait");
+    // IDs that sort against the order, so neither they nor the selects' order can stand in for it.
+    for (const [post, createdAt] of [
+      ["m", 2],
+      ["z", 1],
+      ["b", 2],
+      ["x", 2],
+      ["a", 3],
+    ] as const) {
+      insertPost(post, "failed", createdAt, [id]);
+      insertPost(`dry-${post}`, "dry-run", createdAt, [id]);
+    }
+
+    const { body } = await request("/api/posts");
+
+    expect(body.posts.map((post: Body) => post.id)).toEqual(["a", "x", "b", "m", "z"]);
+    expect(body.dryRuns.map((post: Body) => post.id)).toEqual(["dry-a", "dry-x", "dry-b", "dry-m", "dry-z"]);
+  });
+
+  test("is read in as many statements, with nothing bound per post, however many posts it holds", async () => {
+    const id = await addSelect("portrait");
+    const query = spyOn(db, "query");
+    const statements = async () => {
+      query.mockClear();
+      await request("/api/posts");
+      return query.mock.calls.map(([sql]) => sql);
+    };
+    insertPost("first", "published", 0, [id]);
+    insertPost("dry-first", "dry-run", 0, [id]);
+    const small = await statements();
+    for (let i = 1; i <= 20; i++) {
+      insertPost(`post-${i}`, "failed", i, [id]);
+      insertPost(`dry-${i}`, "dry-run", i, [id]);
+    }
+
+    // The same text too: a list of placeholders would grow with the posts.
+    expect(await statements()).toEqual(small);
+    expect(small.length).toBeLessThanOrEqual(4);
+  });
+});

@@ -268,10 +268,10 @@ export function createPublisher(options: PublisherOptions) {
       .map((found) => found.select_id)
       .filter((selectId): selectId is string => selectId !== null);
 
-  const toPost = (found: PostRow): Post => ({
+  const toPost = (found: PostRow, selectIds: string[]): Post => ({
     id: found.id,
     state: found.state,
-    selectIds: selectIdsOf(found.id),
+    selectIds,
     caption: found.caption,
     altText: found.alt_text,
     hashtagSet: found.hashtag_set,
@@ -288,7 +288,27 @@ export function createPublisher(options: PublisherOptions) {
   const postOf = (id: string): Post => {
     const found = row(id);
     if (found === null) throw new Error("The post is gone");
-    return toPost(found);
+    return toPost(found, selectIdsOf(id));
+  };
+
+  /** The posts in one part of the list, newest first, in two statements however many there are. */
+  const listed = (part: "state = 'dry-run'" | "state != 'dry-run'"): Post[] => {
+    const rows = db
+      .query<PostRow, []>(`SELECT * FROM posts WHERE ${part} ORDER BY created_at DESC, rowid DESC`)
+      .all();
+    const selects = db
+      .query<{ post_id: string; select_id: string }, []>(
+        `SELECT post_id, select_id FROM post_selects JOIN posts ON posts.id = post_id
+         WHERE ${part} AND select_id IS NOT NULL ORDER BY post_id, position`,
+      )
+      .all();
+    const byPost = new Map<string, string[]>();
+    for (const { post_id, select_id } of selects) {
+      const its = byPost.get(post_id);
+      if (its === undefined) byPost.set(post_id, [select_id]);
+      else its.push(select_id);
+    }
+    return rows.map((found) => toPost(found, byPost.get(found.id) ?? []));
   };
 
   // One attempt at a time, so two never work on the same post or race for a select.
@@ -1050,22 +1070,12 @@ export function createPublisher(options: PublisherOptions) {
 
     /** Every post that was or is being published, newest first. Not dry runs. */
     posts(): Post[] {
-      return db
-        .query<PostRow, []>(
-          "SELECT * FROM posts WHERE state != 'dry-run' ORDER BY created_at DESC, rowid DESC",
-        )
-        .all()
-        .map(toPost);
+      return listed("state != 'dry-run'");
     },
 
     /** The latest dry runs, newest first. */
     dryRuns(): Post[] {
-      return db
-        .query<PostRow, []>(
-          "SELECT * FROM posts WHERE state = 'dry-run' ORDER BY created_at DESC, rowid DESC",
-        )
-        .all()
-        .map(toPost);
+      return listed("state = 'dry-run'");
     },
 
     /**
@@ -1096,7 +1106,7 @@ export function createPublisher(options: PublisherOptions) {
 
     post(id: string): Post | undefined {
       const found = row(id);
-      return found === null ? undefined : toPost(found);
+      return found === null ? undefined : toPost(found, selectIdsOf(id));
     },
 
     /** Settles once every attempt asked for so far has finished. */
