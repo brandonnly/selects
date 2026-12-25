@@ -7,7 +7,8 @@ import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ACCEPTED_FILES, eachLimited, type UploadResponse, uploadFile } from "@/lib/upload";
+import { type Listed, withUpload } from "@/lib/library";
+import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
@@ -25,8 +26,7 @@ const PARALLEL_UPLOADS = 2;
 let nextUploadKey = 0;
 
 export function LibraryScreen() {
-  const [selects, setSelects] = useState<Select[] | undefined>();
-  const [rejections, setRejections] = useState<Rejection[]>([]);
+  const [{ selects, rejections }, setListed] = useState<Listed>({ selects: undefined, rejections: [] });
   const [loadError, setLoadError] = useState(false);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [alreadyPosted, setAlreadyPosted] = useState(false);
@@ -37,12 +37,15 @@ export function LibraryScreen() {
   const [view, setView] = useState<"grid" | "map">("grid");
   const [zones, setZones] = useState<PrivacyZone[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const uploading = useRef<Promise<void>>(Promise.resolve());
+  const [runBatch] = useState(() => createBatches(PARALLEL_UPLOADS));
   const refreshTurn = useRef(0);
+  /** What uploads answered since the newest refresh began, which its answer may not have. */
+  const answered = useRef<UploadResponse[]>([]);
 
   const refresh = useCallback(async () => {
     // Only the newest answer is shown: an older one arriving late would drop what was added since.
     const turn = ++refreshTurn.current;
+    answered.current = [];
     try {
       const [library, rejected, privacyZones] = await Promise.all([
         api.selects.get(),
@@ -50,8 +53,13 @@ export function LibraryScreen() {
         api.zones.get(),
       ]);
       if (turn !== refreshTurn.current) return;
-      if (library.data) setSelects(library.data);
-      if (rejected.data) setRejections(rejected.data);
+      const since = answered.current;
+      setListed((listed) =>
+        since.reduce(withUpload, {
+          selects: library.data ?? listed.selects,
+          rejections: rejected.data ?? listed.rejections,
+        }),
+      );
       if (privacyZones.data) setZones(privacyZones.data);
       setLoadError(library.error !== null || rejected.error !== null || privacyZones.error !== null);
     } catch {
@@ -79,25 +87,22 @@ export function LibraryScreen() {
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
     const markPosted = alreadyPosted;
-    // One batch at a time, so picking more files while some upload never raises the number in flight.
-    const before = uploading.current;
-    uploading.current = before.then(() => sendBatch(batch, markPosted));
-    await uploading.current;
+    await runBatch(
+      batch,
+      async ({ file, key }) => {
+        update(key, { state: "uploading" });
+        const result = await uploadFile(file, {
+          alreadyPosted: markPosted,
+          onProgress: (progress) => update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+        });
+        update(key, { state: "done", progress: 1, result });
+        answered.current.push(result);
+        setListed((listed) => withUpload(listed, result));
+      },
+      // The answers are on screen; this settles the rest, such as a select a duplicate marked.
+      () => void refresh(),
+    );
   };
-
-  const sendBatch = (batch: { file: File; key: number }[], markPosted: boolean) =>
-    eachLimited(batch, PARALLEL_UPLOADS, async ({ file, key }) => {
-      update(key, { state: "uploading" });
-      const result = await uploadFile(file, {
-        alreadyPosted: markPosted,
-        onProgress: (progress) => update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
-      });
-      update(key, { state: "done", progress: 1, result });
-      // A duplicate uploaded as already posted marks the select it matches, so it refreshes too.
-      if (result.status === "added" || result.status === "reexport" || result.status === "duplicate") {
-        void refresh();
-      }
-    });
 
   const scanInbox = async () => {
     setScan({ state: "scanning" });
