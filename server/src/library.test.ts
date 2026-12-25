@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -18,6 +19,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, fixtures as fixtureSpecs, generateFixtures, makePhoto } from "./fixtures";
+import { createLibrary } from "./library";
 import { migrations } from "./migrations";
 
 let fixtureDir: string;
@@ -472,16 +474,35 @@ describe("an upload sent again because its answer was lost", () => {
 
   test("holds a likely re-export once when two sends of it overlap", async () => {
     await upload("portrait");
-    const other = join(fixtureDir, "overlapping-export.jpg");
-    await sharp(fixtures.portraitReexport).keepMetadata().jpeg({ quality: 60 }).toFile(other);
-    await request("/api/uploads?name=portraitReexport.jpg", {
-      method: "POST",
-      headers: { "content-type": "application/octet-stream" },
-      body: readFileSync(other),
-    });
+    const sameSize = readFileSync(fixtures.portraitReexport);
+    sameSize[sameSize.length - 3] = (sameSize.at(-3) as number) ^ 1;
+    const name = basename(fixtures.portraitReexport);
+    const library = createLibrary({ db, dataDir });
+    const send = (file: string, bytes: Uint8Array) => {
+      const path = join(dataDir, file);
+      writeFileSync(path, bytes);
+      return library.addUpload(path, { fileName: name, alreadyPosted: false });
+    };
+    expect((await send("first", sameSize)).status).toBe("reexport");
 
-    await Promise.all([1, 2, 3].map(() => upload("portraitReexport")));
+    const bytes = readFileSync(fixtures.portraitReexport);
+    const open = Bun.file;
+    const slowHeldFiles = spyOn(Bun, "file").mockImplementation(((path: string) => {
+      const file = open(path);
+      if (!path.startsWith(join(dataDir, "held"))) return file;
+      const stream = async function* () {
+        await Bun.sleep(500);
+        yield* file.stream();
+      };
+      return { stream };
+    }) as unknown as typeof Bun.file);
+    const answers = await Promise.all(["a", "b", "c"].map((file) => send(file, bytes))).finally(() =>
+      slowHeldFiles.mockRestore(),
+    );
 
+    expect(new Set(answers.map((answer) => answer.status === "reexport" && answer.rejection.id)).size).toBe(
+      1,
+    );
     expect(await rejections()).toHaveLength(2);
     expect(heldFiles()).toHaveLength(2);
   });
