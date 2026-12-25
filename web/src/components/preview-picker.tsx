@@ -150,6 +150,7 @@ export function Strip({
       })}
       {view && (
         <div
+          aria-hidden
           style={{ width: `${count * PITCH_REM - GAP_REM}rem` }}
           className="h-16 shrink-0 bg-[linear-gradient(to_right,var(--muted)_3.5rem,transparent_3.5rem)] bg-size-[3.875rem_100%]"
         />
@@ -162,6 +163,7 @@ const SnapPoints = memo(function SnapPoints({ from, to, count }: Stretch & { cou
   return placesIn({ from, to }, count).map((place) => (
     <span
       key={place}
+      aria-hidden
       style={{ insetInlineStart: startOf(place) }}
       className="absolute top-0 size-px snap-start scroll-ml-1.5"
     />

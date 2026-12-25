@@ -90,6 +90,11 @@ describe("over the limit", () => {
     }
   });
 
+  test("adds nothing but photos for a screen reader to read", () => {
+    const extra = picker(5000, 0).match(/<(span|div)(?![^>]*(aria-hidden="true"|snap-x))[^>]*>/g);
+    expect(extra).toBeNull();
+  });
+
   const views = [0, 6, 96, 300, 2400, 4968, 4992].map((from) => ({ from, to: from + 18, focused: "id-77" }));
 
   test("puts each photo where it is when all are drawn, on a strip as long", () => {
@@ -100,7 +105,7 @@ describe("over the limit", () => {
       ];
       expect(photos).toHaveLength(inputs(html).length);
       for (const [, start, place] of photos) expect(Number(start)).toBe(0.375 + Number(place) * 3.875);
-      expect(html).toContain(`<div style="width:${5000 * 3.875 - 0.375}rem"`);
+      expect(html).toContain(`<div aria-hidden="true" style="width:${5000 * 3.875 - 0.375}rem"`);
     }
   });
 
@@ -108,9 +113,9 @@ describe("over the limit", () => {
     for (const view of views) {
       const html = renderToString(<Strip {...strip(5000, 1234, view)} />);
       const points = new Set(
-        [...html.matchAll(/<span style="inset-inline-start:([\d.]+)rem"[^>]*snap-start/g)].map(
-          ([, start]) => (Number(start) - 0.375) / 3.875,
-        ),
+        [
+          ...html.matchAll(/<span aria-hidden="true" style="inset-inline-start:([\d.]+)rem"[^>]*snap-start/g),
+        ].map(([, start]) => (Number(start) - 0.375) / 3.875),
       );
       for (let place = view.from - SNAP_STEP; place < view.to + SNAP_STEP; place++) {
         if (place >= 0 && place < 5000) expect(points).toContain(place);
