@@ -506,6 +506,117 @@ describe("the queue", () => {
   });
 });
 
+describe("a plan", () => {
+  const TWO_SLOTS = {
+    slots: [everyDay("10:00", "ten"), everyDay("12:00", "noon")],
+    timeZone: "UTC",
+    graceMinutes: 120,
+  };
+
+  /** Records a post of a select in this state, as the publisher would have left it. */
+  function recordPost(selectId: string, state: string) {
+    db.query(
+      "INSERT INTO posts (id, state, caption, alt_text, capture, created_at) VALUES (?, ?, '', '', '[]', ?)",
+    ).run(`post-${selectId}`, state, clock.now());
+    db.query("INSERT INTO post_selects (post_id, position, select_id) VALUES (?, 0, ?)").run(
+      `post-${selectId}`,
+      selectId,
+    );
+  }
+
+  test("takes as many statements however many selects the pool and the queue hold", async () => {
+    const { scheduler, captures } = await setup();
+    const insert = db.query(
+      `INSERT INTO selects (id, file_name, source, format, bytes, width, height, captured_at, added_at)
+       VALUES (?, ?, 'upload', 'jpeg', 1000, 800, 1000, ?, '2026-01-01T00:00:00Z')`,
+    );
+    const add = (from: number, to: number) => {
+      for (let n = from; n < to; n++) {
+        insert.run(`bulk${n}`, `bulk${n}.jpg`, new Date(Date.UTC(2010, 0, 1 + n)).toISOString().slice(0, 19));
+        captures.save(`bulk${n}`, { edits: { iso: 200 }, locationHidden: false });
+      }
+      return Array.from({ length: to }, (_, n) => `bulk${n}`);
+    };
+    scheduler.setSchedule(TWO_SLOTS);
+    const query = spyOn(db, "query");
+    const statements = () => {
+      query.mockClear();
+      scheduler.refresh();
+      return query.mock.calls.length;
+    };
+    scheduler.setQueue(add(0, 5).slice(0, 2));
+    const small = statements();
+    scheduler.setQueue(add(5, 60).slice(0, 30));
+
+    expect(statements()).toBe(small);
+    expect(scheduler.upcoming().map((run) => run.selectId)).toEqual(["bulk0", "bulk1"]);
+  });
+
+  test("takes undated selects in the order they were added, and at one moment in the order they came", async () => {
+    const { scheduler } = await setup();
+    const insert = db.query(
+      `INSERT INTO selects (id, file_name, source, format, bytes, width, height, added_at)
+       VALUES (?, ?, 'upload', 'jpeg', 1000, 800, 1000, ?)`,
+    );
+    insert.run("later", "later.jpg", "2026-11-02T00:00:00Z");
+    insert.run("b-first", "b.jpg", "2026-11-01T00:00:00Z");
+    insert.run("a-second", "a.jpg", "2026-11-01T00:00:00Z");
+    scheduler.setRules({ ...scheduler.rules(), order: "oldest" });
+    scheduler.setSchedule({ ...TWO_SLOTS, slots: [...TWO_SLOTS.slots, everyDay("14:00", "two")] });
+
+    expect(scheduler.upcoming().map((run) => run.selectId)).toEqual(["b-first", "a-second", "later"]);
+  });
+
+  test("keeps a queued select's place while its post is unsettled, and drops one posted or gone", async () => {
+    const { scheduler } = await setup();
+    const unconfirmed = await addSelect("portrait");
+    const underWay = await addSelect("landscape");
+    const published = await addSelect("square");
+    const marked = await addSelect("rotated");
+    const deleted = await addSelect("noExif");
+    const free = await addSelect("wideGamut");
+    scheduler.setSchedule(TWO_SLOTS);
+    scheduler.setQueue([unconfirmed, published, underWay, marked, deleted, free]);
+    recordPost(unconfirmed, "unconfirmed");
+    recordPost(underWay, "retrying");
+    recordPost(published, "published");
+    db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(marked);
+    library.remove(deleted);
+
+    scheduler.refresh();
+
+    expect(scheduler.queue()).toEqual([free]);
+    // Both posts end without being published: their selects are back where they were.
+    db.query("UPDATE posts SET state = 'failed' WHERE state != 'published'").run();
+    expect(scheduler.queue()).toEqual([unconfirmed, underWay, free]);
+    // One whose post is taken back stays out: it left the queue as it was published.
+    db.query("DELETE FROM posts").run();
+    db.query("UPDATE selects SET already_posted = 0").run();
+    expect(scheduler.queue()).toEqual([unconfirmed, underWay, free]);
+  });
+
+  test("spaces picks from posts whose selects left the pool, by their edited capture day", async () => {
+    const { scheduler, captures } = await setup();
+    const unconfirmed = await addSelect("portrait");
+    const published = await addSelect("landscape");
+    const sameDays = [await addSelect("square"), await addSelect("rotated")];
+    const other = await addSelect("noExif");
+    const on = (id: string, capturedAt: string) =>
+      captures.save(id, { edits: { capturedAt }, locationHidden: false });
+    on(unconfirmed, "2024-07-01T08:00:00");
+    on(published, "2024-07-02T08:00:00");
+    on(sameDays[0] as string, "2024-07-01T20:00:00");
+    on(sameDays[1] as string, "2024-07-02T20:00:00");
+    on(other, "2024-07-03T08:00:00");
+    recordPost(unconfirmed, "unconfirmed");
+    recordPost(published, "published");
+
+    scheduler.setSchedule({ ...TWO_SLOTS, slots: [everyDay("12:00")] });
+
+    expect(scheduler.upcoming()[0]?.selectId).toBe(other);
+  });
+});
+
 describe("next up", () => {
   /** Mondays at noon UTC; the clock starts on a Friday. */
   const MONDAY_NOON: Slot = { id: "monday", days: [1], time: "12:00", spreadMinutes: 0 };
@@ -916,6 +1027,18 @@ describe("a change while a slot posts", () => {
       ["b", "paused"],
       ["a", "dry-run"],
     ]);
+  });
+
+  test("a select marked as posted while the first posts is not posted by the second", async () => {
+    const { scheduler, publisher, setDuring } = await withHook();
+    const first = await addSelect("portrait");
+    const second = await addSelect("landscape");
+    const third = await addSelect("square");
+    scheduler.setSchedule(TWO_AT_NOON);
+    scheduler.setQueue([first, second, third]);
+    setDuring(() => db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(second));
+    await runUntil(scheduler, publisher, "2026-11-13T12:30:00Z", 30_000);
+    expect(postedSelects(publisher)).toEqual([first, third]);
   });
 
   test("a slot moved later while the first posts posts at its new time, not now", async () => {

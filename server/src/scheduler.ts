@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { Captures } from "./capture";
 import { type Clock, DAY, MINUTE } from "./clock";
-import { errorKind, type Library } from "./library";
+import { errorKind, type Library, type Select } from "./library";
 import { type Candidate, choose, DEFAULT_PICK_RULES, eligible, type PickRules } from "./pick";
 import type { PostState, Publisher } from "./publisher";
 import { isTimeZone, occurrenceOn, occurrences, type Slot } from "./slots";
@@ -231,30 +231,31 @@ export function createScheduler(options: SchedulerOptions) {
       .query<RunRow, [string, string]>("SELECT * FROM slot_runs WHERE slot_id = ? AND date = ?")
       .get(slotId, date);
 
-  /** Pass `pool` when the pool has been read already: without it, each queued select is looked up. */
-  const queued = (pool?: { has(id: string): boolean }): string[] =>
+  /** Every select in the queue, in order: those in a post under way keep their place in it. */
+  const queueIds = (): string[] =>
     db
       .query<{ select_id: string }, []>("SELECT select_id FROM queue ORDER BY position")
       .all()
-      .map((row) => row.select_id)
-      .filter((id) => (pool === undefined ? inPool(id) : pool.has(id)));
+      .map((row) => row.select_id);
 
-  const candidate = (id: string): Candidate | undefined => {
-    const select = library.get(id);
-    if (select === undefined) return undefined;
-    // The owner's view, edits applied: the place rule is about variety and never publishes.
-    const seen = captures.withEdits(select);
-    return {
-      id,
-      capturedAt: seen.capturedAt,
-      location:
-        seen.latitude === null || seen.longitude === null
-          ? null
-          : { latitude: seen.latitude, longitude: seen.longitude },
-    };
-  };
+  /** The queued selects in the pool, in order. Pass `pool` when the pool has been read already. */
+  const queued = (pool: { has(id: string): boolean } = new Set(library.pool())): string[] =>
+    queueIds().filter((id) => pool.has(id));
 
-  /** The selects of the latest posts, newest first: those out, and those on their way. */
+  /** From the owner's view, edits applied: the place rule is about variety and never publishes. */
+  const toCandidate = (seen: Select): Candidate => ({
+    id: seen.id,
+    capturedAt: seen.capturedAt,
+    location:
+      seen.latitude === null || seen.longitude === null
+        ? null
+        : { latitude: seen.latitude, longitude: seen.longitude },
+  });
+
+  /**
+   * The selects of the latest posts, newest first: those out, and those on their way. None is in
+   * the pool, so each is looked up; the pick rules keep `count` small.
+   */
   const recent = (count: number): Candidate[] =>
     db
       .query<{ select_id: string }, [number]>(
@@ -263,8 +264,9 @@ export function createScheduler(options: SchedulerOptions) {
          ORDER BY posts.created_at DESC, posts.rowid DESC LIMIT ?`,
       )
       .all(count)
-      .map((row) => candidate(row.select_id))
-      .filter((found) => found !== undefined);
+      .map((row) => library.get(row.select_id))
+      .filter((select) => select !== undefined)
+      .map((select) => toCandidate(captures.withEdits(select)));
 
   /**
    * What stops a select being posted as it stands: the caption or alt text over a limit, or the
@@ -325,18 +327,20 @@ export function createScheduler(options: SchedulerOptions) {
   };
 
   /** Queued selects whose post was published, or that were marked as posted, leave the queue. */
-  function pruneQueue() {
-    const remove = db.query("DELETE FROM queue WHERE select_id = ?");
-    for (const { select_id } of db.query<{ select_id: string }, []>("SELECT select_id FROM queue").all()) {
-      const select = library.get(select_id);
-      if (select === undefined || select.alreadyPosted || select.post === "published") remove.run(select_id);
-    }
-  }
+  const pruneQueue = () =>
+    db
+      .query(
+        `DELETE FROM queue WHERE select_id NOT IN (SELECT id FROM selects WHERE already_posted = 0)
+         OR EXISTS (
+           SELECT 1 FROM post_selects JOIN posts ON posts.id = post_selects.post_id
+           WHERE post_selects.select_id = queue.select_id AND posts.state = 'published')`,
+      )
+      .run();
 
   /** Drawn once and stored with the row: a whole minute from 0 to the spread, never drawn again. */
   const drawSpread = (slot: Slot) => Math.floor(random() * (slot.spreadMinutes + 1)) * MINUTE;
 
-  const inPool = (id: string | null) => id !== null && library.get(id)?.inPool === true;
+  const inPool = (id: string) => library.get(id)?.inPool === true;
 
   /**
    * Records each slot coming round up to a day ahead, spread drawn once, and back to the grace
@@ -372,8 +376,9 @@ export function createScheduler(options: SchedulerOptions) {
   function replan(swapping?: { slotId: string; date: string }): boolean {
     pruneQueue();
     const held = holds(clock.now());
-    const poolIds = library.pool();
-    const inPoolNow = new Set(poolIds);
+    // Read once for the whole plan, which awaits nothing, and never kept past it.
+    const poolNow = library.poolSelects();
+    const inPoolNow = new Set(poolNow.map((select) => select.id));
     let previews = 0;
     const check = (id: string) => {
       previews++;
@@ -396,7 +401,7 @@ export function createScheduler(options: SchedulerOptions) {
       .all();
     if (rows.length === 0) {
       // With no slot to plan, the queue is still checked, so what needs attention shows.
-      for (const id of queued()) {
+      for (const id of queued(inPoolNow)) {
         if (previews >= PREVIEW_CAP) break;
         if (!checked.has(id) && !unpostable.has(id) && !held.has(id)) record(id, check(id));
       }
@@ -414,13 +419,13 @@ export function createScheduler(options: SchedulerOptions) {
       return checked.get(id) as boolean;
     };
     const current = rules();
-    // Built once for the plan, without the selects already known to be held back.
-    const pool = poolIds
-      .filter((id) => !held.has(id) && !unpostable.has(id))
-      .map(candidate)
-      .filter((found) => found !== undefined);
-    const free = inPoolNow;
-    const queue = queued();
+    /** Every select in the pool by its ID, in the pool's order: picks depend on it. */
+    const free = new Map(
+      captures.withEditsAll(poolNow).map((select) => [select.id, toCandidate(select)] as const),
+    );
+    // Without the selects already known to be held back.
+    const pool = [...free.values()].filter(({ id }) => !held.has(id) && !unpostable.has(id));
+    const queue = queued(free);
     const isSwapping = (row: RunRow) => row.slot_id === swapping?.slotId && row.date === swapping.date;
     const swapStands = (row: RunRow) =>
       row.picked === "swap" &&
@@ -499,7 +504,7 @@ export function createScheduler(options: SchedulerOptions) {
       }
       if (selectId !== null) {
         taken.add(selectId);
-        const found = candidate(selectId);
+        const found = free.get(selectId);
         if (found !== undefined) ahead.unshift(found);
       }
     }
@@ -862,13 +867,10 @@ export function createScheduler(options: SchedulerOptions) {
 
     /** Replaces the queue with these selects, in this order. Any not in the pool are left out. */
     setQueue(ids: string[]): string[] {
-      const keep = [...new Set(ids)].filter((id) => library.get(id)?.inPool === true);
+      const pool = new Set(library.pool());
+      const keep = [...new Set(ids)].filter((id) => pool.has(id));
       // A queued select out in a post the owner cannot see stays at the head, to come back if it fails.
-      const out = db
-        .query<{ select_id: string }, []>("SELECT select_id FROM queue ORDER BY position")
-        .all()
-        .map((row) => row.select_id)
-        .filter((id) => !keep.includes(id) && library.get(id)?.inPool === false);
+      const out = queueIds().filter((id) => !pool.has(id));
       db.transaction(() => {
         db.query("DELETE FROM queue").run();
         for (const [position, id] of [...out, ...keep].entries()) {
@@ -919,7 +921,8 @@ export function createScheduler(options: SchedulerOptions) {
 
     /** What would stop a real post now: no account, no bucket. Said in dry run too. */
     problems(): string[] {
-      const any = queued()[0] ?? library.pool()[0];
+      // Any select will do: what is said here is the same for all of them.
+      const any = library.poolHead();
       if (any === undefined) return [];
       const preview = publisher.preview([any]);
       if (preview === undefined) return [];
@@ -933,12 +936,17 @@ export function createScheduler(options: SchedulerOptions) {
      */
     attention(): Attention[] {
       const held = holds(clock.now());
-      const ids = [...new Set([...unpostable.keys(), ...held.keys()])].filter(inPool);
-      return ids.map((selectId) => {
+      const ids = new Set([...unpostable.keys(), ...held.keys()]);
+      // Most often there is nothing to list, and the pool is not read.
+      if (ids.size === 0) return [];
+      const fileNames = new Map(library.poolSelects().map((select) => [select.id, select.fileName]));
+      return [...ids].flatMap((selectId) => {
+        const fileName = fileNames.get(selectId);
+        if (fileName === undefined) return [];
         const hold = held.get(selectId);
         return {
           selectId,
-          fileName: library.get(selectId)?.fileName ?? "A deleted select",
+          fileName,
           problems: [
             ...(unpostable.get(selectId) ?? []),
             ...(hold === undefined ? [] : [`Its last post failed: ${hold.error ?? "no reason was given."}`]),
