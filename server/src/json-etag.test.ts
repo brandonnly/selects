@@ -158,8 +158,8 @@ describe("in the app", () => {
     expect((await get(app, "/api/selects", { cookie, "if-none-match": tagOf(opened) })).status).toBe(304);
 
     for (const sent of [tagOf(opened), "*", 'W/"other"']) {
-      for (const headers of [{}, { cookie: "selects_session=forged" }]) {
-        const refused = await get(app, "/api/selects", { ...headers, "if-none-match": sent });
+      for (const session of ["", "selects_session=forged"]) {
+        const refused = await get(app, "/api/selects", { cookie: session, "if-none-match": sent });
 
         expect(refused.status).toBe(401);
         expect(refused.headers.get("etag")).toBeNull();
