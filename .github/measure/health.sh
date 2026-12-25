@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Measurement only, never merged: today's HEALTHCHECK against the new one.
 set -uo pipefail
-now() { date +%s%3N; }
+now() { local u _; read -r u _ </proc/uptime; echo $(( 10#${u/./} * 10 )); }
 D=${D:-docker}
 
 ready() { # image, port, extra flags: ms from `docker run` to the first 200 and to healthy
@@ -49,6 +49,14 @@ cpu)
     echo "CPU round $i $v: $(( (b - a) / 20 )) us per second of container CPU, memory.peak $(( $(cat $cg/memory.peak) / 1048576 )) MB"
     $D rm -fv cpu >/dev/null
   done; done
+  # The check's own process, without what Docker spends on starting it.
+  $D run -d --name own --no-healthcheck selects:after >/dev/null; sleep 3
+  for v in before after before after; do
+    $D image inspect selects:$v | jq -r '.[0].Config.Healthcheck.Test[-1]' > /tmp/check
+    b="bash -c"; [ $v = before ] && b="bun -e"
+    echo "OWN $v, user+system seconds for 50 checks: $($D exec -e C="$(cat /tmp/check)" own bash -c "TIMEFORMAT='%U %S'; time (for i in {1..50}; do $b \"\$C\" || echo failed; done)" 2>&1 | tr '\n' ' ')"
+  done
+  $D rm -fv own >/dev/null
   ;;
 engine) # an older or newer Docker, inside a container of its own
   v=$2 port=$3 rounds=$4
@@ -57,13 +65,13 @@ engine) # an older or newer Docker, inside a container of its own
   docker save selects:before selects:after | docker exec -i dind-$v docker load >/dev/null
   echo "ENGINE $v: $(docker exec dind-$v docker version -f 'server {{.Server.Version}}')"
   for i in $(seq $rounds); do for w in before after; do
-    docker exec dind-$v sh -c "docker run -d --name x selects:$w >/dev/null"
+    docker exec dind-$v sh -c "docker run -d --name sel selects:$w >/dev/null" || { echo "ENGINE $v $w: did not start"; continue; }
     t=$(now); r=never
     while [ $(( $(now) - t )) -lt 70000 ]; do
-      [ "$(docker exec dind-$v docker inspect -f '{{.State.Health.Status}}' x)" = healthy ] && { r=$(( $(now) - t )); break; }; sleep 0.1
+      [ "$(docker exec dind-$v docker inspect -f '{{.State.Health.Status}}' sel)" = healthy ] && { r=$(( $(now) - t )); break; }; sleep 0.1
     done
     echo "ENGINE $v round $i $w: healthy $r ms after docker run returned"
-    docker exec dind-$v docker rm -fv x >/dev/null
+    docker exec dind-$v docker rm -fv sel >/dev/null
   done; done
   docker rm -fv dind-$v >/dev/null
   ;;
@@ -79,12 +87,18 @@ engine-build)
   ;;
 podman)
   podman --version
-  for f in Dockerfile.before Dockerfile; do
-    if podman build --format docker -q -f $f . >/tmp/pb 2>&1; then echo "PODMAN build $f: ok"; else echo "PODMAN build $f: FAILED $(tail -c 400 /tmp/pb)"; fi
+  for w in before after; do
+    f=Dockerfile; [ $w = before ] && f=Dockerfile.before
+    podman build --format docker -q -t sel-$w -f $f . >/dev/null
+    podman run -d --name pm-$w sel-$w >/dev/null; t=$(now); r=never
+    while [ $(( $(now) - t )) -lt 45000 ]; do [ "$(podman inspect -f '{{.State.Health.Status}}' pm-$w)" = healthy ] && { r=$(( $(now) - t )); break; }; sleep 0.1; done
+    echo "PODMAN $w: healthy $r ms, $(podman inspect pm-$w | jq -c '.[0].Config.Healthcheck | del(.Test)')"
+    podman healthcheck run pm-$w; echo "PODMAN $w: healthcheck run exit $?"
   done
-  docker save selects:after | podman load -q
-  podman run -d --name pm docker.io/library/selects:after >/dev/null; sleep 3
-  podman healthcheck run pm; echo "PODMAN healthcheck run exit $?"
-  podman inspect pm | jq -c '.[0].Config.Healthcheck'
+  ;;
+old-podman)
+  for v in v4.9.4 v5.0.3; do for f in Dockerfile.before Dockerfile; do
+    if docker run --rm --privileged -v "$PWD:/src:ro" quay.io/podman/stable:$v podman build --format docker -q -f /src/$f /src >/tmp/op 2>&1; then echo "OLDPODMAN $v $f: ok"; else echo "OLDPODMAN $v $f: FAILED $(tail -c 300 /tmp/op | tr '\n' ' ')"; fi
+  done; done
   ;;
 esac

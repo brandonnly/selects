@@ -47,9 +47,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [mutant always-ok, mutant always-bad, mutant before, host 1, host 2, conditions, cpu 1, cpu 2, podman, engine 20.10 0 1, engine 24 0 1, engine 25 0 1, engine 27 0 3, engine-build 20.10, engine-build 24]
+        what:
+          - host 1
+          - host 2
+          - cpu 1
+          - cpu 2
+          - podman
+          - old-podman
+          - engine 20.10 0 1
+          - engine 24 0 1
+          - engine 25 0 2
+          - engine 27 0 3
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
