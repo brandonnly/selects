@@ -28,13 +28,17 @@ const browserConnection: Connection = {
     }),
 };
 
+const addedByThisPage = new Set<string>();
+
 /**
  * Sends the files of one batch, each again while its connection fails. The batch shares one time
  * limit, so once it has passed the files after it fail at their first try.
  */
-export function createResender(connection: Connection = browserConnection) {
+export function createResender(
+  connection: Connection = browserConnection,
+  added: Set<string> = addedByThisPage,
+) {
   let batchFailingSince: number | undefined;
-  const added = new Set<string>();
 
   /** A photo added since its first send was added by a send whose answer was lost. */
   const settle = (result: UploadResponse, sinceFirstSent: number): UploadResponse => {

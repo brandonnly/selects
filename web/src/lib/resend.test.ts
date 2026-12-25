@@ -24,7 +24,9 @@ function setup() {
       now += ms;
     },
   };
-  return { waits, now: () => now, pass: (ms: number) => (now += ms), resend: createResender(connection) };
+  const added = new Set<string>();
+  const newBatch = () => createResender(connection, added);
+  return { waits, now: () => now, pass: (ms: number) => (now += ms), newBatch, resend: newBatch() };
 }
 
 /** Sends that end as `results` say, the last one for every send after it. */
@@ -146,12 +148,13 @@ describe("a photo stored by a send whose answer was lost", () => {
     }
   });
 
-  test("is a duplicate when another file of the batch added it", async () => {
-    const { resend } = setup();
+  test("is a duplicate when another file of this or an earlier batch added it", async () => {
+    const { resend, newBatch } = setup();
     await resend(photo, sends({ status: "added", select }).send, () => {});
 
     const second = again(0);
     expect(await resend(photo, sends(second).send, () => {})).toBe(second);
+    expect(await newBatch()(photo, sends(second).send, () => {})).toBe(second);
   });
 });
 
