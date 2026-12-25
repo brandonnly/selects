@@ -6,7 +6,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -17,6 +19,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, generateFixtures } from "./fixtures";
+import * as frames from "./frame";
 import { DEFAULT_FRAME_SETTINGS, type FrameSettings } from "./frame";
 import { matchesEtag } from "./frame-etag";
 import { migrations } from "./migrations";
@@ -35,7 +38,21 @@ let db: Database;
 const appFor = () =>
   createApp({ config: loadConfig({ DATA_DIR: dataDir }), db, webDir: join(dataDir, "no-ui") });
 let app: ReturnType<typeof createApp>;
+let renders: number;
+const { createFrameRenderer } = frames;
+const rendererSpy = spyOn(frames, "createFrameRenderer").mockImplementation((options) => {
+  const renderer = createFrameRenderer(options);
+  return {
+    ...renderer,
+    render: (...asked) => {
+      renders++;
+      return renderer.render(...asked);
+    },
+  };
+});
+afterAll(() => rendererSpy.mockRestore());
 beforeEach(() => {
+  renders = 0;
   dataDir = mkdtempSync(join(tmpdir(), "selects-frame-api-"));
   db = openDatabase(dataDir, migrations);
   app = appFor();
@@ -308,12 +325,7 @@ describe("a frame seen before", () => {
 
   test("is a 304 with its tag and no body, without rendering again", async () => {
     const id = await addSelect("portrait");
-    const time = new Date("2026-01-01T00:00:00Z");
-    utimesSync(originalPath(), time, time);
     const etag = await rendered(await view(id));
-    // No longer a photo, though it looks unchanged: a render would now fail.
-    writeFileSync(originalPath(), Buffer.alloc(readFileSync(originalPath()).length));
-    utimesSync(originalPath(), time, time);
 
     for (const sent of [etag, `W/${etag}`, `"other", ${etag.slice(0, -1)}-gzip"`, "*"]) {
       const response = await view(id, sent);
@@ -323,7 +335,7 @@ describe("a frame seen before", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-cache");
       expect(response.body).toBeNull();
     }
-    expect((await view(id, undefined, "width=300")).status).toBe(404);
+    expect(renders).toBe(1);
   });
 
   test("is rendered again without a location hidden since", async () => {
@@ -446,16 +458,9 @@ describe("a frame seen before", () => {
 });
 
 describe("a small frame asked for again without its tag", () => {
-  const time = new Date("2026-01-01T00:00:00Z");
   const originalPath = () => {
     const [name = ""] = readdirSync(join(dataDir, "originals"));
     return join(dataDir, "originals", name);
-  };
-  const age = () => utimesSync(originalPath(), time, time);
-  /** No longer a photo, though it looks unchanged: only a frame kept from before can be shown. */
-  const ruin = () => {
-    writeFileSync(originalPath(), Buffer.alloc(readFileSync(originalPath()).length));
-    age();
   };
   const send = (method: string, path: string, body: unknown) =>
     request(path, {
@@ -468,18 +473,11 @@ describe("a small frame asked for again without its tag", () => {
     expect(response.status).toBe(200);
     return Buffer.from(await response.arrayBuffer());
   };
-  let log: ReturnType<typeof spyOn>;
-  beforeEach(() => {
-    log = spyOn(console, "error").mockImplementation(() => {});
-  });
-  afterEach(() => log.mockRestore());
 
   test("is the same frame and tag, without rendering again, at any address", async () => {
     const id = await addSelect("portrait");
-    age();
     const first = await frame(id, "width=720&v=0");
     const picture = await bytes(first);
-    ruin();
 
     for (const query of ["width=720&v=0", "width=720&v=7", "width=720"]) {
       const again = await frame(id, query);
@@ -487,6 +485,42 @@ describe("a small frame asked for again without its tag", () => {
       for (const header of ["etag", "cache-control", "content-type"])
         expect(again.headers.get(header)).toBe(first.headers.get(header));
     }
+    expect(renders).toBe(1);
+  });
+
+  test.each<[string, (photo: Buffer) => void]>([
+    ["written over it", (photo) => writeFileSync(originalPath(), photo)],
+    [
+      "moved into its place",
+      (photo) => {
+        writeFileSync(join(dataDir, "other"), photo);
+        renameSync(join(dataDir, "other"), originalPath());
+      },
+    ],
+  ])("is the new picture once a photo of the same size and time was %s", async (_, replace) => {
+    const id = await addSelect("portrait");
+    const time = new Date("2026-01-01T00:00:00Z");
+    const photos = [fixtures.portrait, fixtures.landscape].map((file) => readFileSync(file));
+    const size = Math.max(...photos.map((photo) => photo.length));
+    const [was, now] = photos.map((photo) => Buffer.concat([photo, Buffer.alloc(size - photo.length)]));
+    if (was === undefined || now === undefined) throw new Error("no photos");
+    writeFileSync(originalPath(), was);
+    utimesSync(originalPath(), time, time);
+    const first = await frame(id);
+    const before = await bytes(first);
+
+    replace(now);
+    utimesSync(originalPath(), time, time);
+    const stats = statSync(originalPath());
+    expect([stats.size, stats.mtimeMs]).toEqual([size, time.getTime()]);
+    const etag = first.headers.get("etag") ?? "";
+    const after = await bytes(
+      await request(`/api/selects/${id}/frame?width=720`, { headers: { "if-none-match": etag } }),
+    );
+
+    expect(after.equals(before)).toBe(false);
+    app = appFor();
+    expect(after.equals(await bytes(await frame(id)))).toBe(true);
   });
 
   test.each<[string, (id: string) => unknown]>([
@@ -525,37 +559,34 @@ describe("a small frame asked for again without its tag", () => {
 
   test("is still kept after many previews of unsaved settings, which are not", async () => {
     const id = await addSelect("portrait");
-    age();
     await bytes(await frame(id));
     const previews = Array.from({ length: 10 }, (_, i) => `width=720&border=${i}`);
     for (const query of [...previews, "width=720&fields="]) await bytes(await frame(id, query));
-    ruin();
+    expect(renders).toBe(12);
 
-    expect((await frame(id)).status).toBe(200);
-    for (const query of ["width=720&border=9", "width=720&fields="])
-      expect((await frame(id, query)).status).toBe(404);
+    await bytes(await frame(id));
+    expect(renders).toBe(12);
+    for (const query of ["width=720&border=9", "width=720&fields="]) await bytes(await frame(id, query));
+    expect(renders).toBe(14);
   });
 
   test("is rendered again at a larger size", async () => {
     const id = await addSelect("portrait");
-    age();
-    for (const query of ["width=721", ""]) await bytes(await frame(id, query));
-    ruin();
+    for (const query of ["width=721", "", "width=721", ""]) await bytes(await frame(id, query));
 
-    for (const query of ["width=721", ""]) expect((await frame(id, query)).status).toBe(404);
+    expect(renders).toBe(4);
   });
 
   test("is rendered again when the original changed during the first render", async () => {
     const id = await addSelect("portrait");
-    age();
     const pending = frame(id);
     // The render has started by the next turn of the event loop, and takes many more.
     await new Promise((resolve) => setImmediate(resolve));
     utimesSync(originalPath(), new Date(0), new Date(0));
     expect((await pending).headers.get("etag")).toBeNull();
-    ruin();
 
-    expect((await frame(id)).status).toBe(404);
+    await bytes(await frame(id));
+    expect(renders).toBe(2);
   });
 
   test("is gone with its select", async () => {

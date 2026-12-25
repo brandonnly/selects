@@ -219,9 +219,12 @@ function Confirm({
         version={version}
         onSettled={setFrame}
       />
+      <p role="status" className="sr-only">
+        {frame === "loading" && "Loading the frame…"}
+      </p>
       {frame === "failed" && (
         <p className="text-sm text-destructive">
-          The frame couldn't be shown.{" "}
+          <span role="alert">The frame couldn't be shown.</span>{" "}
           <button
             type="button"
             className="min-h-11 underline underline-offset-2"

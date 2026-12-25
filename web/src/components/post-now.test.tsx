@@ -94,7 +94,7 @@ beforeAll(async () => {
 type Asked = { url: string; init: RequestInit; answer: (response: Response) => void; drop: () => void };
 let frames: Asked[];
 let fingerprint: string;
-let made: string[];
+let made: Blob[];
 let revoked: string[];
 const spies: { mockRestore: () => void }[] = [];
 
@@ -132,9 +132,9 @@ beforeEach(async () => {
         frames.push({ url, init, answer, drop });
       });
     }) as typeof fetch),
-    spyOn(URL, "createObjectURL").mockImplementation(() => {
-      made.push(`blob:${made.length}`);
-      return made.at(-1) ?? "";
+    spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      made.push(blob as Blob);
+      return `blob:${made.length - 1}`;
     }),
     spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url)),
   );
@@ -164,8 +164,15 @@ const canPost = () => {
   const post = button("Post to the fake Instagram");
   return post !== undefined && !post.attributes.has("disabled");
 };
-const pictures = () => page.all("IMG").map((image) => image.attributes.get("src"));
-const jpeg = () => new Response(new Blob(["frame"]));
+const pictures = () =>
+  Promise.all(
+    page.all("IMG").map((image) => made[Number(image.attributes.get("src")?.replace("blob:", ""))]?.text()),
+  );
+const says = (role: string) =>
+  [...page.all("P"), ...page.all("SPAN")]
+    .filter((node) => node.attributes.get("role") === role)
+    .map((node) => node.textContent);
+const jpeg = (bytes = "frame") => new Response(new Blob([bytes]));
 async function answerNewest(response: Response) {
   frames.at(-1)?.answer(response);
   await settled();
@@ -180,11 +187,12 @@ test("the confirmation asks the server about the sheet's own frame, and waits fo
   await press("Post now");
 
   expect(frames.map(({ url, init }) => [url, init.cache])).toEqual([[savedFrameUrl("a", 3), "no-cache"]]);
-  expect([canPost(), pictures()]).toEqual([false, []]);
-  await answerNewest(jpeg());
-  expect([canPost(), pictures()]).toEqual([false, ["blob:0"]]);
+  expect([canPost(), await pictures()]).toEqual([false, []]);
+  expect(says("status")).toEqual(["Loading the frame…"]);
+  await answerNewest(jpeg("the answer"));
+  expect([canPost(), await pictures()]).toEqual([false, ["the answer"]]);
   await drawn();
-  expect(canPost()).toBe(true);
+  expect([canPost(), says("status")]).toEqual([true, [""]]);
 });
 
 test.each<[string, () => Promise<void>]>([
@@ -208,16 +216,17 @@ test.each<[string, () => Promise<void>]>([
   await press("Post now");
   await fail();
   expect(canPost()).toBe(false);
-  expect(page.textContent).toContain("couldn't be shown");
+  expect([says("alert"), says("status")]).toEqual([["The frame couldn't be shown."], [""]]);
 
   await press("Try again");
   expect(frames).toHaveLength(2);
   expect(frames[1]?.init.cache).toBe("no-cache");
-  expect([canPost(), pictures()]).toEqual([false, []]);
-  await answerNewest(jpeg());
+  expect([canPost(), await pictures()]).toEqual([false, []]);
+  expect([says("alert"), says("status")]).toEqual([[], ["Loading the frame…"]]);
+  await answerNewest(jpeg("another try"));
+  expect(await pictures()).toEqual(["another try"]);
   await drawn();
-  expect(canPost()).toBe(true);
-  expect(page.textContent).not.toContain("couldn't be shown");
+  expect([canPost(), says("alert"), says("status")]).toEqual([true, [], [""]]);
 });
 
 test("a save while the confirmation is open takes the old picture away and asks again", async () => {
@@ -230,10 +239,10 @@ test("a save while the confirmation is open takes the old picture away and asks 
   fingerprint = "second";
   await show(1);
   expect(frames.map(({ url }) => url)).toEqual([savedFrameUrl("a", 0), savedFrameUrl("a", 1)]);
-  expect([canPost(), pictures(), revoked]).toEqual([false, [], ["blob:0"]]);
-  await answerNewest(jpeg());
+  expect([canPost(), await pictures(), revoked]).toEqual([false, [], ["blob:0"]]);
+  await answerNewest(jpeg("after the save"));
   await drawn();
-  expect([canPost(), pictures()]).toEqual([true, ["blob:1"]]);
+  expect([canPost(), await pictures()]).toEqual([true, ["after the save"]]);
 });
 
 test("a confirmation cancelled early gives up on its frame", async () => {
@@ -243,5 +252,20 @@ test("a confirmation cancelled early gives up on its frame", async () => {
 
   expect(frames[0]?.init.signal?.aborted).toBe(true);
   await answerNewest(jpeg());
+  expect(made).toEqual([]);
+});
+
+test("a frame that finishes arriving after the confirmation was cancelled is not made into a picture", async () => {
+  await show(0);
+  await press("Post now");
+  const body = Promise.withResolvers<Blob>();
+  const response = jpeg();
+  const reading = spyOn(response, "blob").mockReturnValue(body.promise);
+  await answerNewest(response);
+  expect(reading).toHaveBeenCalledTimes(1);
+
+  await press("Cancel");
+  body.resolve(new Blob(["late"]));
+  await settled();
   expect(made).toEqual([]);
 });
