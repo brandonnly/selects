@@ -77,10 +77,12 @@ export type IngestResult =
   | { status: "duplicate"; match: Match; markedPosted: boolean }
   | { status: "reexport"; match: Match };
 
+type DuplicateUpload = { status: "duplicate"; message: string };
+
 export type UploadResult =
   | { status: "added"; select: Select }
   | { status: "unsupported"; message: string }
-  | { status: "duplicate"; message: string }
+  | DuplicateUpload
   | { status: "reexport"; rejection: Rejection };
 
 export type AcceptResult = IngestResult | { status: "not-found" } | { status: "gone" };
@@ -394,12 +396,7 @@ export function createLibrary({
         case "unsupported":
           return { status: "unsupported", message: UNSUPPORTED };
         case "duplicate":
-          return {
-            status: "duplicate",
-            message: result.markedPosted
-              ? `${duplicateMessage(result.match)} Marked as already posted.`
-              : duplicateMessage(result.match),
-          };
+          return duplicateUpload(result.match, result.markedPosted);
         case "reexport": {
           mkdirSync(dirs.held, { recursive: true });
           const held = join(dirs.held, randomUUID());
@@ -418,6 +415,23 @@ export function createLibrary({
           }
         }
       }
+    },
+
+    /** Does and answers what uploading a duplicate with this SHA-256 would, or nothing when it is new. */
+    knownUpload(
+      sha256: string,
+      alreadyPosted: boolean,
+    ): (DuplicateUpload & { selectId: string | null }) | undefined {
+      const found = db
+        .query<{ file_name: string; select_id: string | null }, [string]>(
+          "SELECT file_name, select_id FROM fingerprints WHERE sha256 = ?",
+        )
+        .get(sha256);
+      if (found === null) return undefined;
+      const markedPosted = alreadyPosted && found.select_id !== null;
+      if (markedPosted) db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(found.select_id);
+      const match = { fileName: found.file_name, selectId: found.select_id };
+      return { ...duplicateUpload(match, markedPosted), selectId: match.selectId };
     },
 
     /** Every select, newest first. */
@@ -601,6 +615,11 @@ const matchName = (match: Match) =>
 
 export function duplicateMessage(match: Match) {
   return `Already added as ${matchName(match)}.`;
+}
+
+function duplicateUpload(match: Match, markedPosted: boolean): DuplicateUpload {
+  const message = duplicateMessage(match);
+  return { status: "duplicate", message: markedPosted ? `${message} Marked as already posted.` : message };
 }
 
 function reexportMessage(match: Match) {
