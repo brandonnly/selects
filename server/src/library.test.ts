@@ -300,88 +300,6 @@ describe("duplicates", () => {
   });
 });
 
-describe("an upload sent again because its answer was lost", () => {
-  const rejections = async () => json(await request("/api/rejections"));
-  const heldFiles = () => readdirSync(join(dataDir, "held"));
-  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-
-  test("answers as the first send did, and stores the photo once", async () => {
-    const first = await json(await upload("portrait", { alreadyPosted: true }));
-
-    const again = await upload("portrait", { alreadyPosted: true, resentAfter: 1000 });
-
-    expect(again.status).toBe(201);
-    expect(await json(again)).toEqual(first);
-    expect(await library()).toHaveLength(1);
-    expect(readdirSync(join(dataDir, "originals"))).toHaveLength(1);
-    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
-  });
-
-  test("finds the first send however long ago it was", async () => {
-    await upload("portrait");
-    db.query("UPDATE selects SET added_at = ?").run(minutesAgo(60));
-
-    expect((await upload("portrait", { resentAfter: 61 * 60_000 })).status).toBe(201);
-  });
-
-  test("still refuses a photo that was there before the first send", async () => {
-    await upload("portrait");
-    db.query("UPDATE selects SET added_at = ?").run(minutesAgo(5));
-
-    const again = await upload("portrait", { resentAfter: 60_000 });
-
-    expect(again.status).toBe(409);
-    expect(await json(again)).toEqual({ status: "duplicate", message: "Already added as portrait.jpg." });
-  });
-
-  test("still refuses a photo added under another name, by the inbox, or deleted since", async () => {
-    const { select } = await json(await upload("portrait"));
-    expect((await upload("portrait", { as: "copy.jpg", resentAfter: 1000 })).status).toBe(409);
-
-    db.query("UPDATE selects SET source = 'inbox'").run();
-    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(409);
-
-    db.query("UPDATE selects SET source = 'upload'").run();
-    await request(`/api/selects/${select.id}`, { method: "DELETE" });
-    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(409);
-  });
-
-  test("holds a likely re-export once", async () => {
-    await upload("portrait");
-    const first = await json(await upload("portraitReexport"));
-
-    const again = await upload("portraitReexport", { resentAfter: 1000 });
-
-    expect(again.status).toBe(202);
-    expect(await json(again)).toEqual(first);
-    expect(await rejections()).toEqual([first.rejection]);
-    expect(heldFiles()).toHaveLength(1);
-  });
-
-  test("holds a different re-export that has the same name", async () => {
-    await upload("portrait");
-    const other = join(fixtureDir, "other-export.jpg");
-    await sharp(fixtures.portraitReexport).keepMetadata().jpeg({ quality: 60 }).toFile(other);
-    const send = (path: string, query = "") =>
-      request(`/api/uploads?name=export.jpg${query}`, {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body: readFileSync(path),
-      });
-    await send(fixtures.portraitReexport);
-
-    expect((await send(other, "&resentAfter=1000")).status).toBe(202);
-    expect(await rejections()).toHaveLength(2);
-    expect(heldFiles()).toHaveLength(2);
-  });
-
-  test("adds a photo whose first send never arrived", async () => {
-    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(201);
-    expect((await upload("square", { resentAfter: 1e300 })).status).toBe(201);
-    expect(await library()).toHaveLength(2);
-  });
-});
-
 describe("requests from other sites", () => {
   test("refuses an upload a page on another site could send without asking", async () => {
     const response = await request("/api/uploads?name=x.jpg", {
@@ -504,6 +422,88 @@ describe("marking uploads as already posted", () => {
     );
 
     expect(select).toMatchObject({ alreadyPosted: true, inPool: false });
+  });
+});
+
+describe("an upload sent again because its answer was lost", () => {
+  const rejections = async () => json(await request("/api/rejections"));
+  const heldFiles = () => readdirSync(join(dataDir, "held"));
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  test("answers as the first send did, and stores the photo once", async () => {
+    const first = await json(await upload("portrait", { alreadyPosted: true }));
+
+    const again = await upload("portrait", { alreadyPosted: true, resentAfter: 1000 });
+
+    expect(again.status).toBe(201);
+    expect(await json(again)).toEqual(first);
+    expect(await library()).toHaveLength(1);
+    expect(readdirSync(join(dataDir, "originals"))).toHaveLength(1);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
+  });
+
+  test("finds the first send however long ago it was", async () => {
+    await upload("portrait");
+    db.query("UPDATE selects SET added_at = ?").run(minutesAgo(60));
+
+    expect((await upload("portrait", { resentAfter: 61 * 60_000 })).status).toBe(201);
+  });
+
+  test("still refuses a photo that was there before the first send", async () => {
+    await upload("portrait");
+    db.query("UPDATE selects SET added_at = ?").run(minutesAgo(5));
+
+    const again = await upload("portrait", { resentAfter: 60_000 });
+
+    expect(again.status).toBe(409);
+    expect(await json(again)).toEqual({ status: "duplicate", message: "Already added as portrait.jpg." });
+  });
+
+  test("still refuses a photo added under another name, by the inbox, or deleted since", async () => {
+    const { select } = await json(await upload("portrait"));
+    expect((await upload("portrait", { as: "copy.jpg", resentAfter: 1000 })).status).toBe(409);
+
+    db.query("UPDATE selects SET source = 'inbox'").run();
+    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(409);
+
+    db.query("UPDATE selects SET source = 'upload'").run();
+    await request(`/api/selects/${select.id}`, { method: "DELETE" });
+    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(409);
+  });
+
+  test("holds a likely re-export once", async () => {
+    await upload("portrait");
+    const first = await json(await upload("portraitReexport"));
+
+    const again = await upload("portraitReexport", { resentAfter: 1000 });
+
+    expect(again.status).toBe(202);
+    expect(await json(again)).toEqual(first);
+    expect(await rejections()).toEqual([first.rejection]);
+    expect(heldFiles()).toHaveLength(1);
+  });
+
+  test("holds a different re-export that has the same name", async () => {
+    await upload("portrait");
+    const other = join(fixtureDir, "other-export.jpg");
+    await sharp(fixtures.portraitReexport).keepMetadata().jpeg({ quality: 60 }).toFile(other);
+    const send = (path: string, query = "") =>
+      request(`/api/uploads?name=export.jpg${query}`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: readFileSync(path),
+      });
+    await send(fixtures.portraitReexport);
+
+    expect((await send(other, "&resentAfter=1000")).status).toBe(202);
+    expect(await rejections()).toHaveLength(2);
+    expect(heldFiles()).toHaveLength(2);
+  });
+
+  test("adds a photo whose first send never arrived", async () => {
+    expect((await upload("portrait", { resentAfter: 1000 })).status).toBe(201);
+    expect((await upload("square", { resentAfter: 1e300 })).status).toBe(201);
+    expect(await library()).toHaveLength(2);
   });
 });
 
