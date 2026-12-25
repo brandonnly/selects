@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
+import { pollWhileVisible } from "@/lib/polling";
 import { describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
@@ -58,21 +59,29 @@ export function QueueScreen() {
   );
 
   // Queue changes go one after another; only the answer to the latest is shown. A read is shown
-  // only if no change was started or waiting while it ran: an older read never replaces a newer queue.
+  // only if no change was started or waiting while it ran, and no read that began after it has been
+  // shown: an older read never replaces a newer queue.
   const sending = useRef<Promise<unknown>>(Promise.resolve());
   const sent = useRef(0);
   const waiting = useRef(0);
+  const reads = useRef(0);
+  const shownRead = useRef(0);
   const loadQueue = useCallback(async () => {
     const mine = sent.current;
     const quiet = () => mine === sent.current && waiting.current === 0;
     if (!quiet()) return;
+    const read = ++reads.current;
     let failed = true;
     try {
       const { data, error } = await api.queue.get();
-      if (data && quiet()) setQueue(data);
+      if (data && quiet() && read > shownRead.current) {
+        shownRead.current = read;
+        setQueue(data);
+      }
       failed = error !== null;
     } catch {}
-    setLoadError((current) => ({ ...current, queue: failed }));
+    // How a read went says nothing about now once a later one has been shown.
+    if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
   }, []);
   const retry = () => {
     void loadSchedule();
@@ -82,11 +91,10 @@ export function QueueScreen() {
   useEffect(() => {
     void loadSchedule();
     void loadQueue();
-    const timer = setInterval(() => {
+    return pollWhileVisible(() => {
       void loadSchedule();
       void loadQueue();
     }, POLL_MS);
-    return () => clearInterval(timer);
   }, [loadSchedule, loadQueue]);
 
   const changeQueue = (next: QueueView) => {
