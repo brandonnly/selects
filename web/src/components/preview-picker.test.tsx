@@ -78,7 +78,9 @@ describe("over the limit", () => {
       const drawn = inputs(picker(count, 400));
       const beside = ["id-399", "id-400", "id-401"];
       expect(drawn.map((input) => attribute(input, "value"))).toEqual([...first, ...beside]);
-      expect(drawn.filter((input) => input.includes("checked"))).toHaveLength(1);
+      expect(drawn.filter((input) => input.includes("checked"))).toEqual([
+        expect.stringContaining('value="id-400"'),
+      ]);
     }
   });
 
@@ -104,6 +106,8 @@ describe("over the limit", () => {
         ...html.matchAll(/<label[^>]*inset-inline-start:([\d.]+)rem[^>]*><input[^>]*value="id-(\d+)"/g),
       ];
       expect(photos).toHaveLength(inputs(html).length);
+      const drawn = photos.map(([, , place]) => place);
+      for (const kept of ["76", "77", "78", "1233", "1234", "1235"]) expect(drawn).toContain(kept);
       for (const [, start, place] of photos) expect(Number(start)).toBe(0.375 + Number(place) * 3.875);
       expect(html).toContain(`<div aria-hidden="true" style="width:${5000 * 3.875 - 0.375}rem"`);
     }
