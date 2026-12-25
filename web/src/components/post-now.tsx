@@ -51,11 +51,16 @@ export function PostNow({
   const sentId = state.step === "sent" && isPending(state.post) ? state.post.id : undefined;
   useEffect(() => {
     if (sentId === undefined) return;
-    // A return can ask while a tick's answer is still on its way: once settled, a late one is ignored.
+    // A return can ask while a tick's answer is still on its way: one that arrives after a newer
+    // answer, or once the post has settled, is ignored.
     let settled = false;
+    let reads = 0;
+    let shown = 0;
     return pollWhileVisible(async () => {
+      const read = ++reads;
       const { data } = await api.posts({ id: sentId }).get();
-      if (settled || !live.current || !data || !("state" in data)) return;
+      if (settled || read < shown || !live.current || !data || !("state" in data)) return;
+      shown = read;
       settled = !isPending(data);
       setState({ step: "sent", post: data });
       if (settled) posted.current();
