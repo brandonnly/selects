@@ -1,7 +1,11 @@
 import type { PrivacyZone, Select } from "@selects/server";
 import L from "leaflet";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { stillThere } from "@/lib/pin-groups";
+import { ListedSelects } from "./listed-selects";
 import { MapBox, useLeafletMap, zoneCircle } from "./map";
+import { countSelects, createPins, isLocated, type Located, type Pins, UNGROUPED_LIMIT } from "./map-pins";
 
 /** Where the Library's selects were taken, each pinned by its thumbnail, with the privacy zones. */
 export function LibraryMap({
@@ -16,35 +20,41 @@ export function LibraryMap({
   const box = useRef<HTMLElement>(null);
   const map = useLeafletMap(box);
   const fitted = useRef(false);
+  const pins = useRef<Pins>(undefined);
   const open = useRef(onOpen);
   open.current = onOpen;
+  const [listed, setListed] = useState<Located[]>([]);
+  const [listing, setListing] = useState(false);
 
-  const located = useMemo(
-    () =>
-      selects.filter(
-        (select): select is Select & { latitude: number; longitude: number } =>
-          select.latitude !== null && select.longitude !== null,
-      ),
-    [selects],
-  );
+  const located = useMemo(() => selects.filter(isLocated), [selects]);
+
+  useEffect(() => {
+    if (map === undefined) return;
+    const created = createPins(map, {
+      onOpen: (select) => open.current(select),
+      onList: (group) => {
+        setListed(group);
+        setListing(true);
+      },
+    });
+    pins.current = created;
+    return () => {
+      created.remove();
+      pins.current = undefined;
+    };
+  }, [map]);
 
   useEffect(() => {
     if (map === undefined) return;
     const layer = L.layerGroup().addTo(map);
     for (const zone of zones) zoneCircle(zone).addTo(layer);
-    for (const select of located) {
-      const image = document.createElement("img");
-      image.src = `/api/selects/${encodeURIComponent(select.id)}/thumbnail`;
-      image.alt = "";
-      const marker = L.marker([select.latitude, select.longitude], {
-        icon: L.divIcon({ className: "selects-pin", html: image, iconSize: [44, 44] }),
-        title: select.fileName,
-        alt: select.fileName,
-        keyboard: true,
-      });
-      marker.on("click", () => open.current(select));
-      marker.addTo(layer);
-    }
+    return () => {
+      layer.remove();
+    };
+  }, [map, zones]);
+
+  useEffect(() => {
+    if (map === undefined) return;
     // The first time there is something to show, the map frames it; after that it stays put.
     if (!fitted.current && located.length > 0) {
       fitted.current = true;
@@ -54,12 +64,13 @@ export function LibraryMap({
       map.fitBounds(bounds, {
         padding: [40, 40],
         maxZoom: 12,
+        animate: located.length > UNGROUPED_LIMIT ? false : undefined,
       });
     }
-    return () => {
-      layer.remove();
-    };
+    pins.current?.update(located);
   }, [map, located, zones]);
+
+  const together = useMemo(() => stillThere(listed, located), [listed, located]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -70,6 +81,19 @@ export function LibraryMap({
           : `${located.length} of ${selects.length} selects have a location.`}{" "}
         Shaded circles are privacy zones. Only you see this map.
       </p>
+      <Sheet open={listing && together.length > 0} onOpenChange={setListing}>
+        <SheetContent
+          className="editor-sheet"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            pins.current?.focus(listed);
+          }}
+        >
+          <SheetTitle className="section-title">{countSelects(together.length)}</SheetTitle>
+          <ListedSelects selects={together} onOpen={onOpen} />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
