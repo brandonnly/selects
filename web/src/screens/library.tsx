@@ -87,8 +87,8 @@ export function LibraryScreen() {
       ...items,
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
-    const markPosted = alreadyPosted;
     const resend = createResender();
+    const markPosted = alreadyPosted;
     await runBatch(
       batch,
       async ({ file, key }) => {
