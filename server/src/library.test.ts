@@ -896,6 +896,36 @@ describe("the inbox", () => {
       }
     });
 
+    test("does not hold a new file back for one of the same name that failed", async () => {
+      const said = spyOn(console, "error").mockImplementation(() => {});
+      const thumbnails = join(dataDir, "thumbnails");
+      mkdirSync(thumbnails, { recursive: true });
+      try {
+        drop("square", "photo");
+        chmodSync(thumbnails, 0o500);
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(NOTHING);
+        chmodSync(thumbnails, 0o700);
+
+        rmSync(join(dataDir, "inbox", "photo"));
+        await Bun.sleep(5);
+        drop("portrait", "photo");
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(ADDED);
+      } finally {
+        chmodSync(thumbnails, 0o700);
+        said.mockRestore();
+      }
+    });
+
+    test("gives a TIFF its minute though it ends as a JPEG does", async () => {
+      write("photo.tif", Buffer.concat([readFileSync(fixtures.landscape), Buffer.from("ffd9", "hex")]));
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+      stillFor(61);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+    });
+
     test("never runs beside another look or a scan, and a scan counts the look it waited for", async () => {
       drop("square");
       drop("portrait", "second.jpg");

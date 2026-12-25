@@ -31,9 +31,9 @@ Selects takes JPEG, PNG and TIFF files, by either route:
   but are never picked.
 - **The inbox**: the `inbox` folder in the data directory. It is looked at when the server starts
   and every five seconds after. A JPEG or PNG is taken once it has gone ten seconds unchanged. A
-  TIFF, or a file that looks half copied, is given a minute, and one that can't be read or moved is
-  tried again after two; "Scan inbox" takes either sooner. An added file moves into Selects' storage; any other file moves to `inbox/rejected`
-  and its reason shows in the Library.
+  TIFF, or a file that looks half copied, is given a minute, and one that can't be moved is tried
+  again after two minutes; "Scan inbox" takes either sooner. An added file moves into Selects'
+  storage; any other file moves to `inbox/rejected` and its reason shows in the Library.
 
 The original is kept byte for byte. A file identical to one added before is refused, even if
 that one was deleted. A likely re-export (the same picture, taken at the same moment) is held

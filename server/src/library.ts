@@ -321,7 +321,7 @@ export function createLibrary({
         : `${count} inbox files could not be added or moved out, and were left in place (${reason}).`,
     over: "The inbox files that could not be added or moved out have now been dealt with or removed.",
   });
-  const retryAt = new Map<string, number>();
+  const failedAtChange = new Map<string, { ctimeMs: number | undefined; retryAt: number }>();
   const doubtedAtChange = new Map<string, number>();
 
   async function scanInboxNow({ everything }: { everything: boolean }): Promise<ScanResult> {
@@ -334,17 +334,18 @@ export function createLibrary({
     );
     const names = new Set(files.map((entry) => entry.name));
     stuck.keepOnly(names);
-    for (const remembered of [retryAt, doubtedAtChange]) {
+    for (const remembered of [failedAtChange, doubtedAtChange]) {
       for (const name of remembered.keys()) if (!names.has(name)) remembered.delete(name);
     }
     for (const entry of files) {
-      if (!everything && now < (retryAt.get(entry.name) ?? 0)) continue;
       const path = join(dirs.inbox, entry.name);
       // One file that fails stays for the next scan and never holds up the rest.
       try {
         // The change time, which every write moves and no copier can set: a file still being
         // written is left alone even when the copier kept the photo's old modified time.
         const file = await stat(path);
+        const failed = failedAtChange.get(entry.name);
+        if (!everything && failed?.ctimeMs === file.ctimeMs && now < failed.retryAt) continue;
         if (inboxSettleMs > 0 && file.ctimeMs > settled) continue;
         const inDoubt = !everything && file.ctimeMs > now - INBOX_DOUBT_MS;
         if (inDoubt) {
@@ -383,7 +384,10 @@ export function createLibrary({
         stuck.ended(entry.name);
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
-        retryAt.set(entry.name, clock.now() + INBOX_RETRY_MS);
+        failedAtChange.set(entry.name, {
+          ctimeMs: statSync(path, { throwIfNoEntry: false })?.ctimeMs,
+          retryAt: clock.now() + INBOX_RETRY_MS,
+        });
       }
     }
     stuck.say();

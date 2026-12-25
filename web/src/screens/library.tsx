@@ -79,13 +79,15 @@ export function LibraryScreen() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refresh]);
 
+  const shown = useRef<Listed>({ selects, rejections });
+  shown.current = { selects, rejections };
   useEffect(
     () =>
       pollWhileVisible(async () => {
         const answer = await api.library.newest.get().catch(() => undefined);
-        if (answer?.data && isBehind({ selects, rejections }, answer.data)) void refresh();
+        if (answer?.data && isBehind(shown.current, answer.data)) void refresh();
       }, INBOX_POLL_MS),
-    [selects, rejections, refresh],
+    [refresh],
   );
 
   const update = (key: number, change: Partial<UploadItem>) =>

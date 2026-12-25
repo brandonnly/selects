@@ -71,17 +71,26 @@ export async function inspectPhoto(path: string): Promise<Photo | undefined> {
   };
 }
 
-const JPEG_END = Buffer.from("ffd9", "hex");
-const PNG_END = Buffer.from("0000000049454e44ae426082", "hex");
+const WHOLE = [
+  { start: Buffer.from("ffd8", "hex"), end: Buffer.from("ffd9", "hex") },
+  { start: Buffer.from("89504e470d0a1a0a", "hex"), end: Buffer.from("0000000049454e44ae426082", "hex") },
+];
+const MARKER_BYTES = 12;
 
 // A half-copied JPEG or TIFF can decode, so decoding alone does not show that a file is whole.
 export function endsLikeWholePhoto(path: string, bytes: number): boolean {
-  const tail = Buffer.alloc(PNG_END.length);
   const fd = openSync(path, "r");
+  const read = (at: number) => {
+    const part = Buffer.alloc(MARKER_BYTES);
+    return part.subarray(0, readSync(fd, part, 0, MARKER_BYTES, at));
+  };
   try {
-    const read = readSync(fd, tail, 0, tail.length, Math.max(0, bytes - tail.length));
-    const end = tail.subarray(0, read);
-    return end.equals(PNG_END) || end.subarray(-JPEG_END.length).equals(JPEG_END);
+    const head = read(0);
+    const tail = read(Math.max(0, bytes - MARKER_BYTES));
+    return WHOLE.some(
+      ({ start, end }) =>
+        head.subarray(0, start.length).equals(start) && tail.subarray(-end.length).equals(end),
+    );
   } finally {
     closeSync(fd);
   }
