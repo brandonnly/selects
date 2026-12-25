@@ -270,7 +270,7 @@ function createRoutes(
       if (database.status === "ok") return { version: rootPackage.version, database };
       return status(503, { version: rootPackage.version, database });
     })
-    .get("/api/selects", () => lib.list().map(captures.withEdits))
+    .get("/api/selects", () => captures.withEditsAll(lib.list()))
     .get("/api/pool", () => lib.pool())
     .get("/api/selects/:id/original", ({ params, status }) => {
       const original = lib.original(params.id);
