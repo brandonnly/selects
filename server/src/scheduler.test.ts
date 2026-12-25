@@ -42,6 +42,7 @@ let library: Library;
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "selects-scheduler-"));
   db = openDatabase(dataDir, migrations);
+  db.run("PRAGMA synchronous = OFF");
   // Friday 2026-11-13, 09:00 UTC.
   clock = createFakeClock();
   instagram = createFakeInstagram({ clock });
