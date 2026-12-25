@@ -4,7 +4,6 @@
 @import "../../brand/tokens/selects.css";
 @import "./fonts.css";
 @import "@fontsource/eb-garamond/400.css";
-@import "@fontsource/inter/400.css";
 
 @custom-variant dark (&:is(.dark *));
 
