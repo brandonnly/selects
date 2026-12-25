@@ -346,9 +346,10 @@ export function createGallery(options: GalleryOptions) {
 
   /**
    * The manifest as it should be now, from the database, and its hash. Each URL is built on the
-   * bucket's public base URL as it is now, so a changed one moves every entry.
+   * bucket's public base URL as it is now, so a changed one moves every entry. A post not in
+   * `asSent` is listed with its location withheld.
    */
-  function build(base: string): { body: string; hash: string } {
+  function build(base: string, asSent: ReadonlySet<string>): { body: string; hash: string } {
     const rows = db
       .query<Listed, [InstagramMode]>(
         `SELECT g.*, p.caption, p.alt_text, p.withheld_caption, p.withheld_alt_text, p.capture,
@@ -358,10 +359,9 @@ export function createGallery(options: GalleryOptions) {
           ORDER BY COALESCE(p.published_at, p.created_at) DESC, g.post_id`,
       )
       .all(mode);
-    const currentZones = zones.list();
     const body = JSON.stringify({
       version: MANIFEST_VERSION,
-      posts: rows.map((row) => entry(base, row, currentZones)),
+      posts: rows.map((row) => entry(base, row, !asSent.has(row.post_id))),
     } satisfies Manifest);
     return { body, hash: createHash("sha256").update(body).digest("hex") };
   }
@@ -372,28 +372,48 @@ export function createGallery(options: GalleryOptions) {
   }
 
   /**
-   * Whether a post was sent with coordinates that may not be shown now. They are shown only
-   * while the select is still there, `published(id)` still gives it the same coordinates, and
-   * no privacy zone holds them. Its entry then lists no location, no framed image (which prints
-   * them), and the caption and alt text built with them withheld.
+   * The posts in the manifest that may be listed as they were sent. Any other was sent with
+   * coordinates that may not be shown now. They are shown only while the select is still there,
+   * `published(id)` still gives it the same coordinates, and no privacy zone holds them. Its entry
+   * then lists no location, no framed image (which prints them), and the caption and alt text
+   * built with them withheld.
+   *
+   * Read in as many statements however many posts there are. True only of the moment it is read:
+   * taken again for each run and each view, and never kept across an await.
    */
-  function withheld(snapshot: PublishedCapture | undefined, postId: string, currentZones = zones.list()) {
-    if (snapshot === undefined) return false;
-    const { latitude, longitude } = snapshot;
-    if (latitude === null || longitude === null) return false;
-    const selectId = selectOf(postId);
-    const now = selectId === undefined ? undefined : captures.published(selectId);
-    return (
-      now === undefined ||
-      now.latitude !== latitude ||
-      now.longitude !== longitude ||
-      currentZones.some((zone) => insideZone({ latitude, longitude }, zone))
+  function shownAsSent(): ReadonlySet<string> {
+    // The select is the one at the post's first position, null once deleted: never the next one.
+    const posts = db
+      .query<{ post_id: string; capture: string; select_id: string | null }, [InstagramMode]>(
+        `SELECT g.post_id, p.capture,
+                (SELECT s.select_id FROM post_selects s WHERE s.post_id = g.post_id
+                  ORDER BY s.position LIMIT 1) AS select_id
+           FROM gallery_posts g JOIN posts p ON p.id = g.post_id
+          WHERE g.mode = ? AND g.state = 'written'`,
+      )
+      .all(mode)
+      .map((row) => ({ postId: row.post_id, selectId: row.select_id, sent: snapshotOf(row.capture) }));
+    const published = captures.publishedAll(
+      posts.map((post) => post.selectId).filter((id): id is string => id !== null),
     );
+    const currentZones = zones.list();
+    const asSent = posts.filter(({ selectId, sent }) => {
+      if (sent === undefined) return true;
+      const { latitude, longitude } = sent;
+      if (latitude === null || longitude === null) return true;
+      const now = selectId === null ? undefined : published.get(selectId);
+      return (
+        now !== undefined &&
+        now.latitude === latitude &&
+        now.longitude === longitude &&
+        !currentZones.some((zone) => insideZone({ latitude, longitude }, zone))
+      );
+    });
+    return new Set(asSent.map((post) => post.postId));
   }
 
-  function entry(base: string, row: Listed, currentZones: ReturnType<Zones["list"]>): ManifestEntry {
+  function entry(base: string, row: Listed, hidden: boolean): ManifestEntry {
     const sent = snapshotOf(row.capture);
-    const hidden = withheld(sent, row.post_id, currentZones);
     const latitude = sent?.latitude ?? null;
     const longitude = sent?.longitude ?? null;
     return {
@@ -452,16 +472,16 @@ export function createGallery(options: GalleryOptions) {
       .all(mode)
       .map((row) => row.post_id);
     // And framed images that print coordinates withheld since: out of it, so they can go too.
-    const currentZones = zones.list();
+    // Nothing is awaited from here until the manifest is built, so one answer serves both.
+    const asSent = shownAsSent();
     const framesWithheld = db
-      .query<Row & { capture: string }, [InstagramMode]>(
-        `SELECT g.*, p.capture FROM gallery_posts g JOIN posts p ON p.id = g.post_id
-          WHERE g.mode = ? AND g.state = 'written' AND g.frame_key IS NOT NULL`,
+      .query<Row, [InstagramMode]>(
+        "SELECT * FROM gallery_posts WHERE mode = ? AND state = 'written' AND frame_key IS NOT NULL",
       )
       .all(mode)
-      .filter((row) => withheld(snapshotOf(row.capture), row.post_id, currentZones))
+      .filter((row) => !asSent.has(row.post_id))
       .map((row) => ({ postId: row.post_id, key: row.frame_key }));
-    const { body, hash } = build(base);
+    const { body, hash } = build(base, asSent);
     if (hash !== manifest.hash) {
       // A privacy change or a removal never waits behind the backoff of an earlier manifest.
       if (hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
@@ -636,7 +656,10 @@ export function createGallery(options: GalleryOptions) {
 
     view(): GalleryView {
       const base = bucket === undefined ? undefined : publicBase(bucket);
-      const listed = base !== undefined && manifest.hash !== undefined && build(base).hash === manifest.hash;
+      const listed =
+        base !== undefined &&
+        manifest.hash !== undefined &&
+        build(base, shownAsSent()).hash === manifest.hash;
       const posts = db
         .query<Row, []>("SELECT * FROM gallery_posts ORDER BY added_at DESC, post_id")
         .all()

@@ -443,6 +443,14 @@ export function createLibrary({
       return found === null ? undefined : toSelect(found);
     },
 
+    /** The selects with these IDs, in no set order, in one statement however many there are. */
+    getAll(ids: readonly string[]): Select[] {
+      return db
+        .query<SelectRow, [string]>(`${SELECT_WITH_POST} WHERE id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(ids))
+        .map(toSelect);
+    },
+
     original(id: string): { path: string; type: string } | undefined {
       const found = selectRow(id);
       return found === null ? undefined : { path: originalPath(found), type: MIME_TYPES[found.format] };

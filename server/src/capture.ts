@@ -176,6 +176,30 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
       });
     },
 
+    /**
+     * `published` for many selects, by ID, in as many statements however many there are. A select
+     * that does not exist is left out. True only of the moment it is read: never kept.
+     */
+    publishedAll(ids: readonly string[]): Map<string, PublishedCapture> {
+      const edits = allEdits();
+      const hidden = new Set(
+        db
+          .query<{ select_id: string }, []>("SELECT select_id FROM hidden_locations")
+          .all()
+          .map((row) => row.select_id),
+      );
+      const currentZones = zones.list();
+      return new Map(
+        library.getAll(ids).map((select) => [
+          select.id,
+          publishCapture(captureData(select), edits.get(select.id) ?? {}, {
+            locationHidden: hidden.has(select.id),
+            zones: currentZones,
+          }),
+        ]),
+      );
+    },
+
     view(id: string): CaptureView | undefined {
       const select = library.get(id);
       return select === undefined ? undefined : view(select);
