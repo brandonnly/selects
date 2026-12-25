@@ -231,12 +231,13 @@ export function createScheduler(options: SchedulerOptions) {
       .query<RunRow, [string, string]>("SELECT * FROM slot_runs WHERE slot_id = ? AND date = ?")
       .get(slotId, date);
 
-  const queued = (): string[] =>
+  /** Pass `pool` when the pool has been read already: without it, each queued select is looked up. */
+  const queued = (pool?: { has(id: string): boolean }): string[] =>
     db
       .query<{ select_id: string }, []>("SELECT select_id FROM queue ORDER BY position")
       .all()
       .map((row) => row.select_id)
-      .filter((id) => library.get(id)?.inPool === true);
+      .filter((id) => (pool === undefined ? inPool(id) : pool.has(id)));
 
   const candidate = (id: string): Candidate | undefined => {
     const select = library.get(id);

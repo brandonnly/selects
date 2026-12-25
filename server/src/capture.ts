@@ -125,22 +125,22 @@ export type CaptureView = {
  * anything that leaves the install.
  */
 export function createCaptures({ db, library, zones }: { db: Database; library: Library; zones: Zones }) {
-  const editsOf = (id: string): CaptureEdits => {
+  const editsOf = (id: string): CaptureEdits =>
+    toEdits(
+      db.query<EditRow, [string]>("SELECT field, value FROM capture_edits WHERE select_id = ?").all(id),
+    );
+  /** The edits of every select that has any, by select ID, in one statement however many there are. */
+  const allEdits = (): Map<string, CaptureEdits> => {
     const rows = db
-      .query<{ field: EditableField; value: string }, [string]>(
-        "SELECT field, value FROM capture_edits WHERE select_id = ?",
-      )
-      .all(id);
-    const edits: Record<string, unknown> = {};
+      .query<EditRow & { select_id: string }, []>("SELECT select_id, field, value FROM capture_edits")
+      .all();
+    const bySelect = new Map<string, EditRow[]>();
     for (const row of rows) {
-      try {
-        edits[row.field] = JSON.parse(row.value);
-      } catch {
-        // A value that cannot be read clears its field, which never adds anything to publish.
-        edits[row.field] = null;
-      }
+      const its = bySelect.get(row.select_id);
+      if (its === undefined) bySelect.set(row.select_id, [row]);
+      else its.push(row);
     }
-    return edits as CaptureEdits;
+    return new Map([...bySelect].map(([id, its]) => [id, toEdits(its)]));
   };
   const isHidden = (id: string) =>
     db
@@ -231,12 +231,39 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
 
     /** The select as its owner sees it in the Library: edits applied, coordinates kept. */
     withEdits(select: Select): Select {
-      return { ...select, ...applyEdits(captureData(select), editsOf(select.id)) };
+      return withEditsApplied(select, editsOf(select.id));
+    },
+
+    /** `withEdits` for many selects, in their order, reading the edits once for all of them. */
+    withEditsAll(selects: readonly Select[]): Select[] {
+      const edits = allEdits();
+      return selects.map((select) => withEditsApplied(select, edits.get(select.id) ?? {}));
     },
   };
 }
 
 export type Captures = ReturnType<typeof createCaptures>;
+
+type EditRow = { field: EditableField; value: string };
+
+/** One select's edits from its rows. */
+function toEdits(rows: readonly EditRow[]): CaptureEdits {
+  const edits: Record<string, unknown> = {};
+  for (const row of rows) {
+    try {
+      edits[row.field] = JSON.parse(row.value);
+    } catch {
+      // A value that cannot be read clears its field, which never adds anything to publish.
+      edits[row.field] = null;
+    }
+  }
+  return edits as CaptureEdits;
+}
+
+const withEditsApplied = (select: Select, edits: CaptureEdits): Select => ({
+  ...select,
+  ...applyEdits(captureData(select), edits),
+});
 
 function captureData(select: Select): CaptureData {
   return {

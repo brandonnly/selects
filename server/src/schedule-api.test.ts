@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -266,6 +266,71 @@ describe("the queue", () => {
     const reordered = await send("PUT", "/api/queue", { selectIds: [a, c] });
     expect(reordered.body.queue.map((select: Body) => select.id)).toEqual([a, c]);
     expect((await request("/api/queue")).body.queue.map((select: Body) => select.id)).toEqual([a, c]);
+  });
+
+  test("shows selects as the Library does, the rest of the pool oldest first", async () => {
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+    const c = await addSelect("square");
+    const d = await addSelect("noExif");
+    // Added at one moment: the pool then keeps the order they were added in.
+    db.query("UPDATE selects SET added_at = '2026-11-01T00:00:00.000Z' WHERE id != ?").run(d);
+    for (const id of [a, d]) {
+      const edits = { camera: `Camera of ${id}`, lens: null };
+      await send("PUT", `/api/selects/${id}/capture`, { edits, locationHidden: true });
+    }
+    await send("PUT", "/api/queue", { selectIds: [d] });
+
+    const { body } = await request("/api/queue");
+
+    const library = (await request("/api/selects")).body;
+    const shown = (id: string) => library.find((select: Body) => select.id === id);
+    expect(shown(d)).toMatchObject({ camera: `Camera of ${d}`, lens: null });
+    expect(body).toEqual({ queue: [shown(d)], pool: [shown(a), shown(b), shown(c)] });
+  });
+
+  test("leaves out selects that are posted, or in a post that is not settled", async () => {
+    const free = await addSelect("portrait");
+    const unconfirmed = await addSelect("landscape");
+    const published = await addSelect("square");
+    const marked = await addSelect("noExif");
+    await send("PUT", "/api/queue", { selectIds: [unconfirmed, free, published, marked] });
+    for (const [id, state] of [
+      [unconfirmed, "unconfirmed"],
+      [published, "published"],
+    ] as const) {
+      db.query(
+        "INSERT INTO posts (id, state, caption, alt_text, capture, created_at) VALUES (?, ?, '', '', '[]', 0)",
+      ).run(`post-${state}`, state);
+      db.query("INSERT INTO post_selects (post_id, position, select_id) VALUES (?, 0, ?)").run(
+        `post-${state}`,
+        id,
+      );
+    }
+    db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(marked);
+
+    const { body } = await request("/api/queue");
+
+    expect(body.queue.map((select: Body) => select.id)).toEqual([free]);
+    expect(body.pool).toEqual([]);
+  });
+
+  test("is read in as many statements however many selects it and the pool hold", async () => {
+    const query = spyOn(db, "query");
+    const statements = async () => {
+      query.mockClear();
+      await request("/api/queue");
+      return query.mock.calls.length;
+    };
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+    await send("PUT", "/api/queue", { selectIds: [a] });
+    const small = await statements();
+    const c = await addSelect("square");
+    await addSelect("noExif");
+    await send("PUT", "/api/queue", { selectIds: [a, b, c] });
+
+    expect(await statements()).toBe(small);
   });
 
   test("a deleted select leaves it", async () => {

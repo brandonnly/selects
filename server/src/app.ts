@@ -10,6 +10,7 @@ import { createCaptionStore } from "./caption-store";
 import { createCaptures } from "./capture";
 import { captureRoutes } from "./capture-routes";
 import { type Clock, MINUTE, systemClock } from "./clock";
+import { createCompress } from "./compress";
 import type { BucketConfig, BucketSettings, Config } from "./config";
 import { databaseStatus } from "./db";
 import {
@@ -269,7 +270,7 @@ function createRoutes(
       if (database.status === "ok") return { version: rootPackage.version, database };
       return status(503, { version: rootPackage.version, database });
     })
-    .get("/api/selects", () => lib.list().map(captures.withEdits))
+    .get("/api/selects", () => captures.withEditsAll(lib.list()))
     .get("/api/pool", () => lib.pool())
     .get("/api/selects/:id/original", ({ params, status }) => {
       const original = lib.original(params.id);
@@ -503,6 +504,12 @@ export function createApp(options: AppOptions) {
   const routes = createRoutes(options, services);
   const { password, dataDir } = options.config;
   const gate = password === undefined ? undefined : passwordGate(password, dataDir);
+  const compress = createCompress();
+  const answer = async (request: Request) => {
+    // Asked as a GET, so its headers are those of the GET; the server sends no body for a HEAD.
+    const asked = request.method === "HEAD" ? new Request(request, { method: "GET" }) : request;
+    return compress(request, await routes.handle(asked));
+  };
 
   return {
     /** For the timers in `main.ts`. */
@@ -517,7 +524,7 @@ export function createApp(options: AppOptions) {
       // A notice of Selects' own, aimed back at it by a webhook set to its own address.
       if (request.headers.has(NOTICE_HEADER)) return Response.json({ error: "Forbidden" }, { status: 403 });
       const refused = await gate?.(request);
-      if (refused === undefined) return routes.handle(request);
+      if (refused === undefined) return answer(request);
       if (isRead(request) && new URL(request.url).pathname === "/api/health") {
         // A container's health check has no session: it learns only whether the app is up.
         const up = databaseStatus(options.db).status === "ok";

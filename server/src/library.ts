@@ -418,11 +418,14 @@ export function createLibrary({
      */
     pool(): string[] {
       return db
-        .query<{ id: string }, []>(
-          `SELECT id FROM (${SELECT_WITH_POST}) WHERE already_posted = 0 AND post_state IS NULL ORDER BY added_at, rowid`,
-        )
+        .query<{ id: string }, []>(`SELECT id ${FROM_POOL}`)
         .all()
         .map((row) => row.id);
+    },
+
+    /** The selects `pool` lists, in the same order, in one statement. */
+    poolSelects(): Select[] {
+      return db.query<SelectRow, []>(`SELECT * ${FROM_POOL}`).all().map(toSelect);
     },
 
     get(id: string): Select | undefined {
@@ -512,6 +515,9 @@ const SELECT_WITH_POST = `SELECT selects.*, rowid, (
       AND posts.state IN ('publishing', 'retrying', 'unconfirmed', 'published')
     ORDER BY posts.state = 'published' DESC, posts.state = 'unconfirmed' DESC LIMIT 1
   ) AS post_state FROM selects`;
+
+/** The selects that may be picked, oldest first. */
+const FROM_POOL = `FROM (${SELECT_WITH_POST}) WHERE already_posted = 0 AND post_state IS NULL ORDER BY added_at, rowid`;
 
 function toSelect(row: SelectRow): Select {
   const alreadyPosted = row.already_posted === 1;

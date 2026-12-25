@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -134,6 +134,48 @@ describe("editing a select's capture data", () => {
     const [select] = await json(await request("/api/selects"));
 
     expect(select).toMatchObject({ id, camera: "Edited Camera", lens: "Fixture 35mm F1.4", latitude: null });
+  });
+
+  test("shows each select's own edits in the Library, newest select first", async () => {
+    const first = await addSelect("portrait");
+    const second = await addSelect("landscape");
+    const third = await addSelect("square");
+    await putCapture(first, { edits: { camera: "First Camera", lens: null }, locationHidden: true });
+    await putCapture(third, { edits: { camera: "Third Camera", iso: 200 }, locationHidden: false });
+
+    const selects = await json(await request("/api/selects"));
+
+    expect(selects.map((select: Body) => select.id)).toEqual([third, second, first]);
+    expect(selects[0]).toMatchObject({ camera: "Third Camera", iso: 200 });
+    expect(selects[1]).toMatchObject((await capture(second)).file);
+    // Hiding a location is about publishing: the owner still sees it.
+    expect(selects[2]).toMatchObject({ ...portraitFile, camera: "First Camera", lens: null });
+  });
+
+  test("an edit that cannot be read clears its field, in the Library as for one select", async () => {
+    const id = await addSelect("portrait");
+    await putCapture(id, { edits: { camera: "Edited Camera", iso: 200 }, locationHidden: false });
+    db.query("UPDATE capture_edits SET value = '{broken' WHERE field = 'camera'").run();
+
+    const [select] = await json(await request("/api/selects"));
+
+    expect(select).toMatchObject({ ...portraitFile, camera: null, iso: 200 });
+    expect((await capture(id)).edits).toEqual({ camera: null, iso: 200 });
+  });
+
+  test("the Library is read in as many statements however many selects it holds", async () => {
+    const query = spyOn(db, "query");
+    const statements = async () => {
+      query.mockClear();
+      await request("/api/selects");
+      return query.mock.calls.length;
+    };
+    await putCapture(await addSelect("portrait"), { edits: { iso: 200 }, locationHidden: false });
+    const one = await statements();
+    await putCapture(await addSelect("landscape"), { edits: { iso: 200 }, locationHidden: false });
+    await addSelect("square");
+
+    expect(await statements()).toBe(one);
   });
 
   test("shows on the frame", async () => {
