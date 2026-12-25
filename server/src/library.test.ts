@@ -495,29 +495,44 @@ describe("the inbox", () => {
     expect(Buffer.from(await original.arrayBuffer()).equals(readFileSync(fixtures.landscape))).toBe(true);
   });
 
-  test("leaves a photo replaced after it is hashed for the next scan, which takes the new one", async () => {
-    const path = drop("portrait");
-    const replacement = join(dataDir, "replacement");
-    copyFileSync(fixtures.square, replacement);
-    const digest = Bun.CryptoHasher.prototype.digest;
-    const hash = spyOn(Bun.CryptoHasher.prototype, "digest").mockImplementationOnce(function (
-      this: Bun.CryptoHasher,
-    ) {
-      renameSync(replacement, path);
-      return Reflect.apply(digest, this, ["hex"]);
-    } as typeof digest);
+  describe("a photo replaced after it is hashed", () => {
+    const scanWhileReplaced = async () => {
+      const path = drop("portrait");
+      const replacement = join(dataDir, "replacement");
+      copyFileSync(fixtures.square, replacement);
+      const digest = Bun.CryptoHasher.prototype.digest;
+      const hash = spyOn(Bun.CryptoHasher.prototype, "digest").mockImplementationOnce(function (
+        this: Bun.CryptoHasher,
+      ) {
+        renameSync(replacement, path);
+        return Reflect.apply(digest, this, ["hex"]);
+      } as typeof digest);
+      try {
+        return await scan();
+      } finally {
+        hash.mockRestore();
+      }
+    };
 
-    try {
-      expect(await scan()).toEqual({ added: 0, rejected: 0 });
-    } finally {
-      hash.mockRestore();
-    }
-    expect(await library()).toEqual([]);
-    expect(readdirSync(join(dataDir, "originals"))).toEqual([]);
-    expect(readdirSync(join(dataDir, "thumbnails"))).toEqual([]);
+    test("is left for the next scan, which takes the new one", async () => {
+      expect(await scanWhileReplaced()).toEqual({ added: 0, rejected: 0 });
+      expect(await library()).toEqual([]);
+      const files = readdirSync(dataDir, { recursive: true, encoding: "utf8" });
+      expect(files.filter((name) => /^(originals|thumbnails)\//.test(name))).toEqual([]);
 
-    expect(await scan()).toEqual({ added: 1, rejected: 0 });
-    expect(await library()).toMatchObject([{ format: "png", width: 900, height: 900 }]);
+      expect(await scan()).toEqual({ added: 1, rejected: 0 });
+      expect(await library()).toMatchObject([{ format: "png", width: 900, height: 900 }]);
+    });
+
+    test("is not refused for what a mix of the two files looks like", async () => {
+      await upload("square");
+
+      expect(await scanWhileReplaced()).toEqual({ added: 0, rejected: 0 });
+      expect(await rejections()).toEqual([]);
+
+      expect(await scan()).toEqual({ added: 0, rejected: 1 });
+      expect(await rejections()).toMatchObject([{ reason: "duplicate" }]);
+    });
   });
 
   test("moves unsupported and duplicate files to rejected, with their reasons", async () => {

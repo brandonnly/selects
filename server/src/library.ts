@@ -219,6 +219,7 @@ export function createLibrary({
     }
 
     const photo = await inspectPhoto(path, file);
+    if (!sameFile(inspected, statSync(path))) throw new Error("The file changed while it was being read");
     if (photo === undefined) return { status: "unsupported" };
     if (!options.allowReexport) {
       const reexport = findReexport(photo);
