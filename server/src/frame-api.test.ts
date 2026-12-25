@@ -1,6 +1,15 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import sharp from "sharp";
@@ -9,6 +18,7 @@ import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, generateFixtures } from "./fixtures";
 import { DEFAULT_FRAME_SETTINGS, type FrameSettings } from "./frame";
+import { matchesEtag } from "./frame-etag";
 import { migrations } from "./migrations";
 import { FONTS_DIR } from "./typefaces";
 
@@ -206,5 +216,212 @@ describe("a frame that cannot be rendered", () => {
 
     expect(response.status).toBe(404);
     expect(await response.text()).not.toContain(dataDir);
+  });
+});
+
+describe("If-None-Match", () => {
+  const etag = '"0123abcd"';
+
+  test.each([
+    '"0123abcd"',
+    'W/"0123abcd"',
+    '"0123abcd-gzip"',
+    'W/"0123abcd-br"',
+    '"0123abcd--gzip"',
+    '"other", "0123abcd"',
+    'W/"other",W/"0123abcd" , "third"',
+    '"with, comma", "0123abcd"',
+    "*",
+    " * ",
+  ])("%p names the tag", (header) => {
+    expect(matchesEtag(header, etag)).toBe(true);
+  });
+
+  test.each([
+    null,
+    "",
+    '""',
+    '"other"',
+    "0123abcd",
+    '"0123abc"',
+    '"0123abcdef"',
+    '"x-0123abcd"',
+    '"*"',
+    '"other", "third"',
+  ])("%p does not", (header) => {
+    expect(matchesEtag(header, etag)).toBe(false);
+  });
+});
+
+describe("a frame seen before", () => {
+  const view = (id: string, query = "", etag?: string) =>
+    request(`/api/selects/${id}/frame?width=240${query}`, {
+      headers: etag === undefined ? {} : { "if-none-match": etag },
+    });
+  const bytes = async (response: Response) => Buffer.from(await response.arrayBuffer());
+
+  /** The tag of a frame that is rendered, not answered with a 304. */
+  async function rendered(response: Response): Promise<string> {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
+    const etag = response.headers.get("etag");
+    expect(etag).toMatch(/^"[0-9a-f]{32}"$/);
+    return etag ?? "";
+  }
+
+  const originalPath = () => {
+    const [name = ""] = readdirSync(join(dataDir, "originals"));
+    return join(dataDir, "originals", name);
+  };
+  const fontPath = () => join(dataDir, "fonts", "House.ttf");
+  const addFont = (file: string) => {
+    mkdirSync(join(dataDir, "fonts"), { recursive: true });
+    copyFileSync(join(FONTS_DIR, file), fontPath());
+  };
+  const send = (method: string, path: string, body: unknown) =>
+    request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  test("is a 304 with its tag and no body, without rendering again", async () => {
+    const id = await addSelect("portrait");
+    const time = new Date("2026-01-01T00:00:00Z");
+    utimesSync(originalPath(), time, time);
+    const etag = await rendered(await view(id));
+    // No longer a photo, though it looks unchanged: a render would now fail.
+    writeFileSync(originalPath(), Buffer.alloc(readFileSync(originalPath()).length));
+    utimesSync(originalPath(), time, time);
+
+    for (const sent of [etag, `W/${etag}`, `"other", ${etag.slice(0, -1)}-gzip"`, "*"]) {
+      const response = await view(id, "", sent);
+
+      expect(response.status).toBe(304);
+      expect(response.headers.get("etag")).toBe(etag);
+      expect(response.headers.get("cache-control")).toBe("private, no-cache");
+      expect(response.body).toBeNull();
+    }
+    expect((await view(id)).status).toBe(404);
+  });
+
+  test("is rendered again without a location hidden since", async () => {
+    const id = await addSelect("portrait");
+    const first = await view(id);
+    const shown = await rendered(first);
+
+    await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
+    const second = await view(id, "", shown);
+    const hidden = await rendered(second);
+
+    expect(hidden).not.toBe(shown);
+    expect((await bytes(second)).equals(await bytes(first))).toBe(false);
+    expect((await view(id, "", hidden)).status).toBe(304);
+  });
+
+  test("is rendered again without a location a new privacy zone withholds", async () => {
+    const id = await addSelect("portrait");
+    const first = await view(id);
+    const shown = await rendered(first);
+
+    const zone = await send("POST", "/api/zones", { selectId: id, radiusMetres: 500 });
+    expect(zone.status).toBe(201);
+    const second = await view(id, "", shown);
+
+    expect(await rendered(second)).not.toBe(shown);
+    expect((await bytes(second)).equals(await bytes(first))).toBe(false);
+  });
+
+  test("keeps its tag when only an unpublished location changes", async () => {
+    const id = await addSelect("portrait");
+    await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
+    const etag = await rendered(await view(id));
+
+    const edits = { coordinates: { latitude: 11, longitude: -41 } };
+    await send("PUT", `/api/selects/${id}/capture`, { edits, locationHidden: true });
+
+    expect((await view(id, "", etag)).status).toBe(304);
+  });
+
+  test("has a new tag for each thing that changes the image", async () => {
+    const id = await addSelect("portrait");
+    const tags = [await rendered(await view(id))];
+    const changed = async (query = "") => {
+      tags.push(await rendered(await view(id, query, tags.join(", "))));
+    };
+
+    for (const query of [
+      "&border=10",
+      "&color=dark",
+      "&typeface=inter",
+      "&fields=camera",
+      "&coordinateFormat=decimal",
+    ]) {
+      await changed(query);
+    }
+    const full = await request(`/api/selects/${id}/frame`, { headers: { "if-none-match": tags.join(", ") } });
+    tags.push(await rendered(full));
+    await send("PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: false });
+    await changed();
+    await putSettings(custom);
+    await changed();
+    addFont("inter/Inter-Regular.ttf");
+    await changed();
+    // Another font under the same name.
+    addFont("space-mono/SpaceMono-Regular.ttf");
+    await changed();
+    copyFileSync(fixtures.portraitReexport, originalPath());
+    await changed();
+
+    expect(new Set(tags).size).toBe(tags.length);
+  });
+
+  test("is still a 404 once its original or the select is gone", async () => {
+    const id = await addSelect("portrait");
+    const etag = await rendered(await view(id));
+    rmSync(originalPath());
+
+    for (const sent of [etag, "*"]) expect((await view(id, "", sent)).status).toBe(404);
+    expect((await request(`/api/selects/${id}`, { method: "DELETE" })).status).toBe(204);
+    for (const sent of [etag, "*"]) expect((await view(id, "", sent)).status).toBe(404);
+  });
+
+  test("has no tag when the original or the font changed while it rendered", async () => {
+    const id = await addSelect("portrait");
+    addFont("inter/Inter-Regular.ttf");
+
+    for (const change of [
+      () => utimesSync(originalPath(), new Date(0), new Date(0)),
+      () => addFont("space-mono/SpaceMono-Regular.ttf"),
+      () => rmSync(fontPath()),
+    ]) {
+      const pending = view(id);
+      // The render has started by the next turn of the event loop, and takes many more.
+      await new Promise((resolve) => setImmediate(resolve));
+      change();
+      const response = await pending;
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-cache");
+      expect(response.headers.get("etag")).toBeNull();
+      await rendered(await view(id));
+    }
+  });
+
+  test("is not answered without the password", async () => {
+    const id = await addSelect("portrait");
+    const etag = await rendered(await view(id));
+    app = createApp({
+      config: loadConfig({ DATA_DIR: dataDir, SELECTS_PASSWORD: "correct horse" }),
+      db,
+      webDir: join(dataDir, "no-ui"),
+    });
+
+    for (const sent of [etag, "*"]) {
+      const response = await view(id, "", sent);
+
+      expect(response.status).toBe(401);
+      expect(response.headers.get("etag")).toBeNull();
+    }
   });
 });
