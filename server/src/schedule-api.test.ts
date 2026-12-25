@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createApp } from "./app";
 import { createCaptionStore } from "./caption-store";
-import { createFakeClock, type FakeClock } from "./clock";
+import { createFakeClock, DAY, type FakeClock } from "./clock";
 import { BucketSettings, loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
@@ -254,7 +254,7 @@ describe("the schedule", () => {
   });
 });
 
-test("the first tick after a long stop counts the pool once for notices, reads it once to plan, and tells it is low once", async () => {
+test("the first tick after a long stop counts the pool for notices, and reads it only to plan", async () => {
   await addSelect("portrait");
   await send("PUT", "/api/notifications/webhook", { url: "https://example.invalid/hook" });
   await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 0 });
@@ -266,13 +266,49 @@ test("the first tick after a long stop counts the pool once for notices, reads i
     if (read !== null) pools.push(read[1] as string);
     return query(sql);
   }) as typeof db.query);
-  clock.advance(29 * 24 * 60 * 60 * 1000);
+  clock.advance(29 * DAY);
   await app.scheduler.tick();
-  expect(pools).toEqual(["COUNT(*) AS n", "*"]);
-  expect((await request("/api/schedule")).body.history).toHaveLength(20);
+  expect(pools.filter((read) => read !== "COUNT(*) AS n")).toEqual(["*"]);
   const { recent } = (await request("/api/notifications")).body;
-  expect(recent).toEqual([expect.objectContaining({ event: "pool", outcome: "would-send" })]);
+  expect(recent).toEqual([
+    expect.objectContaining({
+      event: "pool",
+      message: expect.stringMatching(/^1 select is left in the pool, /),
+      outcome: "would-send",
+    }),
+  ]);
 });
+
+for (const on of ["posted", "failed", "token", "pool"] as const) {
+  test(`a stop between settling missed slots and telling of them loses no notice, with only ${on} on`, async () => {
+    instagram.addAccount(TOKEN, { userId: "1784140001", username: "selects_test" });
+    await send("PUT", "/api/instagram/token", { token: TOKEN });
+    await addSelect("portrait");
+    await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 0 });
+    await app.scheduler.tick();
+    const events = { posted: false, failed: false, token: false, pool: false, [on]: true };
+    await send("PUT", "/api/notifications/events", { events, poolThreshold: 10 });
+    clock.advance(4 * DAY);
+    db.query("UPDATE instagram_account_fake SET expires_at = ?").run(clock.now() + DAY);
+    await send("PUT", "/api/notifications/webhook", { url: "https://example.invalid/hook" });
+    const check = spyOn(app.notifier, "check").mockImplementation(() => {
+      throw new Error("stopped");
+    });
+    await expect(app.scheduler.tick()).rejects.toThrow("stopped");
+    check.mockRestore();
+    expect(app.scheduler.history().map((run) => run.state)).toEqual(Array(4).fill("missed"));
+    expect(app.notifier.recent()).toEqual([]);
+
+    const restarted = createApp({ config: loadConfig({ DATA_DIR: dataDir }), db, webDir: dataDir, clock });
+    restarted.scheduler.recover();
+    const tick = restarted.scheduler.tick();
+    restarted.notifier.check();
+    await tick;
+    expect(restarted.notifier.recent().map((notice) => notice.event)).toEqual(
+      on === "token" || on === "pool" ? [on] : [],
+    );
+  });
+}
 
 test("the schedule is read in as many statements however many selects the pool holds", async () => {
   const query = spyOn(db, "query");

@@ -62,7 +62,7 @@ type Setup = {
   /** Stands in for the publisher the scheduler calls, around the real one. */
   wrapPublisher?: (publisher: Publisher) => Publisher;
   random?: () => number;
-  notify?: (events: ScheduleEvent[]) => void;
+  notify?: (event: ScheduleEvent) => void;
 };
 
 /** A publisher and a scheduler against the fakes, as the app builds them. */
@@ -1106,7 +1106,7 @@ describe("commits", () => {
   for (const paused of [false, true]) {
     test(`the first tick after a stop takes as many however long the stop was${paused ? ", paused" : ""}`, async () => {
       const events: ScheduleEvent[] = [];
-      const { scheduler, restart } = await setup({ notify: (settled) => events.push(...settled) });
+      const { scheduler, restart } = await setup({ notify: (event) => events.push(event) });
       scheduler.setSchedule(THREE);
       await scheduler.tick();
       if (paused) scheduler.setPaused(true);
@@ -1125,9 +1125,8 @@ describe("commits", () => {
     });
   }
 
-  test("saving the schedule takes as many however many slots it has", async () => {
+  test("recording the runs of a new schedule takes as many however many slots it has", async () => {
     const { scheduler } = await setup();
-    for (const name of ["portrait", "landscape", "square", "rotated"] as const) await addSelect(name);
     const save = (count: number) =>
       commitsDuring(() =>
         scheduler.setSchedule({
@@ -1138,35 +1137,61 @@ describe("commits", () => {
       );
     const one = await save(1);
     expect(await save(4)).toBe(one);
-    expect(scheduler.upcoming().filter((run) => run.selectId !== null)).toHaveLength(4);
+    expect(scheduler.upcoming()).toHaveLength(4);
   });
 
-  test("a stop's missed runs are settled together or not at all, and told once settled", async () => {
-    const told: { dates: string[]; open: boolean }[] = [];
+  /** Every run a four day stop missed, with how each was told, when one of them cannot be written. */
+  async function afterStopWith(trigger: string) {
+    const told: string[] = [];
     const { scheduler, restart } = await setup({
-      notify: (settled) =>
-        told.push({ dates: settled.map((event) => event.run.date), open: db.inTransaction }),
+      notify: ({ kind, run }) => told.push(`${run.date} ${kind}${db.inTransaction ? " too early" : ""}`),
     });
     scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 0 });
     await scheduler.tick();
     clock.advance(4 * DAY);
-    db.run(`CREATE TRIGGER broken BEFORE UPDATE ON slot_runs WHEN NEW.date = '2026-11-15'
-            BEGIN SELECT RAISE(ABORT, 'broken'); END`);
-    const restarted = restart();
-    await expect(restarted.tick()).rejects.toThrow("broken");
-    expect(restarted.history()).toEqual([]);
-    expect(told).toEqual([]);
+    db.run(trigger);
+    const runs = () =>
+      db
+        .query<{ run: string }, []>("SELECT date || ' ' || state AS run FROM slot_runs ORDER BY date")
+        .all()
+        .map(({ run }) => run);
+    return { scheduler: restart(), told, runs };
+  }
+  const MISSED = ["2026-11-13 missed", "2026-11-14 missed", "2026-11-15 missed", "2026-11-16 missed"];
 
+  test("a run that can never be settled keeps none of those before it from being settled and told", async () => {
+    const { scheduler, told, runs } = await afterStopWith(
+      `CREATE TRIGGER broken BEFORE UPDATE ON slot_runs WHEN NEW.date = '2026-11-15'
+       BEGIN SELECT RAISE(ABORT, 'broken'); END`,
+    );
+    for (let ticks = 0; ticks < 3; ticks++) {
+      await expect(scheduler.tick()).rejects.toThrow("broken");
+      expect(runs()).toEqual([
+        "2026-11-13 missed",
+        "2026-11-14 missed",
+        "2026-11-15 planned",
+        "2026-11-16 planned",
+        "2026-11-17 planned",
+      ]);
+      expect(told).toEqual(MISSED.slice(0, 2));
+    }
     db.run("DROP TRIGGER broken");
-    await restarted.tick();
-    const missed = ["2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16"];
-    expect(
-      restarted
-        .history()
-        .map((run) => `${run.date} ${run.state}`)
-        .reverse(),
-    ).toEqual(missed.map((date) => `${date} missed`));
-    expect(told).toEqual([{ dates: missed, open: false }]);
+    await scheduler.tick();
+    expect(runs()).toEqual([...MISSED, "2026-11-17 planned"]);
+    expect(told).toEqual(MISSED);
+  });
+
+  test("a run that can never be recorded keeps none of those before it from being recorded", async () => {
+    const { scheduler, told, runs } = await afterStopWith(
+      `CREATE TRIGGER broken BEFORE INSERT ON slot_runs WHEN NEW.date = '2026-11-16'
+       BEGIN SELECT RAISE(ABORT, 'broken'); END`,
+    );
+    await expect(scheduler.tick()).rejects.toThrow("broken");
+    expect(runs()).toEqual(["2026-11-13 planned", "2026-11-14 planned", "2026-11-15 planned"]);
+    db.run("DROP TRIGGER broken");
+    await scheduler.tick();
+    expect(runs()).toEqual([...MISSED, "2026-11-17 planned"]);
+    expect(told).toEqual(MISSED);
   });
 
   test("a claim is on disk, and nothing is left open, before the publisher is called", async () => {
@@ -1845,7 +1870,7 @@ describe("daylight saving", () => {
 describe("notifications", () => {
   test("each slot that came round is told to the notify seam", async () => {
     const events: ScheduleEvent[] = [];
-    const { scheduler, publisher } = await setup({ notify: (settled) => events.push(...settled) });
+    const { scheduler, publisher } = await setup({ notify: (event) => events.push(event) });
     const id = await addSelect("portrait");
     scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
     await runUntil(scheduler, publisher, "2026-11-14T13:00:00Z");
