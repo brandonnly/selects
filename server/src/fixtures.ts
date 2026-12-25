@@ -182,6 +182,8 @@ export async function generateFixtures(dir: string): Promise<Record<FixtureName,
 // Scenes: a sky, a sun and two ridges of hills, laid out in relative units so a scene keeps its
 // look at any size. The seed varies the colors and the layout.
 
+const SUN_COLOR = [255, 236, 190];
+
 function paintScene(seed: number, width: number, height: number): Buffer {
   const random = mulberry32(seed);
   const pick = () => random();
@@ -198,20 +200,33 @@ function paintScene(seed: number, width: number, height: number): Buffer {
 
   const pixels = Buffer.alloc(width * height * 3);
   const aspect = width / height;
+  const layers = ridges.map((ridge) => ({
+    color: ridge.color,
+    tops: Float64Array.from(
+      { length: width },
+      (_, x) =>
+        ridge.base - ridge.amplitude * Math.sin((x / width) * ridge.frequency * Math.PI + ridge.phase),
+    ),
+  }));
   for (let y = 0; y < height; y++) {
     const v = y / height;
+    const sky = skyTop.map((top, c) => top + ((skyBottom[c] ?? 0) - top) * v);
+    const dy = v - sun.y;
     for (let x = 0; x < width; x++) {
-      const u = x / width;
-      let color = skyTop.map((top, c) => top + ((skyBottom[c] ?? 0) - top) * v);
-      const dx = (u - sun.x) * aspect;
-      const dy = v - sun.y;
-      if (dx * dx + dy * dy < sun.r * sun.r) color = [255, 236, 190];
-      for (const ridge of ridges) {
-        const top = ridge.base - ridge.amplitude * Math.sin(u * ridge.frequency * Math.PI + ridge.phase);
-        if (v > top) color = ridge.color.map((c) => c * (1 - (v - top) * 0.6));
+      const dx = (x / width - sun.x) * aspect;
+      let color = dx * dx + dy * dy < sun.r * sun.r ? SUN_COLOR : sky;
+      let shade = 1;
+      for (const layer of layers) {
+        const top = layer.tops[x] ?? 0;
+        if (v > top) {
+          color = layer.color;
+          shade = 1 - (v - top) * 0.6;
+        }
       }
       const offset = (y * width + x) * 3;
-      for (let c = 0; c < 3; c++) pixels[offset + c] = Math.max(0, Math.min(255, Math.round(color[c] ?? 0)));
+      for (let c = 0; c < 3; c++) {
+        pixels[offset + c] = Math.max(0, Math.min(255, Math.round((color[c] ?? 0) * shade)));
+      }
     }
   }
   return pixels;
