@@ -83,6 +83,7 @@ docker image inspect --format '{{json .Config.Volumes}}' "$image" | grep -q '"/d
 check "the image runs as bun, declares /data and leaves INSTAGRAM_API unset"
 docker image inspect --format '{{json .Config.Healthcheck}}' "$image" |
   jq --exit-status '.StartInterval == 1000000000' >/dev/null || fail "the image does not check its health every second while it starts"
+check "the image checks its health every second while it starts"
 
 # Without a password.
 start "$open" 3000

@@ -96,9 +96,13 @@ podman)
     podman healthcheck run pm-$w; echo "PODMAN $w: healthcheck run exit $?"
   done
   ;;
-old-podman)
-  for v in v4.9.4 v5.0.3; do for f in Dockerfile.before Dockerfile; do
-    if docker run --rm --privileged -v "$PWD:/src:ro" quay.io/podman/stable:$v podman build --format docker -q --build-arg BUN_IMAGE="docker.io/$(sed -n "s/^ARG BUN_IMAGE=//p" Dockerfile)" -f /src/$f /src >/tmp/op 2>&1; then echo "OLDPODMAN $v $f: ok"; else echo "OLDPODMAN $v $f: FAILED $(tail -c 300 /tmp/op | tr '\n' ' ')"; fi
-  done; done
+old-podman) # version, Dockerfile
+  if docker run --rm --privileged -v "$PWD:/src:ro" quay.io/podman/stable:$2 podman build --format docker -q --build-arg BUN_IMAGE="docker.io/$(sed -n "s/^ARG BUN_IMAGE=//p" Dockerfile)" -f /src/$3 /src >/tmp/op 2>&1; then echo "OLDPODMAN $2 whole $3: ok"; else echo "OLDPODMAN $2 whole $3: FAILED $(tail -c 300 /tmp/op | tr '\n' ' ')"; fi
+  ;;
+parse-podman)
+  mkdir /tmp/mini; for f in Dockerfile.before Dockerfile; do { echo 'FROM docker.io/library/busybox'; sed -n '/^HEALTHCHECK/,/\]$/p' $f; } > /tmp/mini/$f; done; cat /tmp/mini/Dockerfile
+  for f in Dockerfile.before Dockerfile; do
+    if docker run --rm --privileged -v /tmp/mini:/src:ro quay.io/podman/stable:$2 podman build --format docker -q -f /src/$f /src >/tmp/op 2>&1; then echo "OLDPODMAN $2 only HEALTHCHECK $f: ok"; else echo "OLDPODMAN $2 only HEALTHCHECK $f: FAILED $(tail -c 200 /tmp/op | tr '\n' ' ')"; fi
+  done
   ;;
 esac

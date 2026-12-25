@@ -71,8 +71,8 @@ EXPOSE 3000
 # The base image's user, uid and gid 1000. On Unraid the template runs it as 99:100 instead.
 USER bun
 
-# The image has no curl, and bash asks for a tenth of the CPU a Bun process takes. /api/health
-# answers without the optional password, saying only whether the app is up.
+# The image has no curl, and bash is far lighter to start than Bun. /api/health answers without
+# the optional password, saying only whether the app is up.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
   CMD ["bash", "-c", "\
     exec 3<>/dev/tcp/127.0.0.1/${PORT:-3000} \

@@ -48,13 +48,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - old-podman
-          - engine 20.10 0 1
+          - old-podman v4.9.4 Dockerfile.before
+          - old-podman v4.9.4 Dockerfile
+          - parse-podman v4.9.4
+          - parse-podman v5.0.3
+          - parse-podman v5.1.2
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -q --tag selects:after . && docker build -q --tag selects:before -f Dockerfile.before .
       - run: .github/measure/health.sh ${{ matrix.what }}
