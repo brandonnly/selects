@@ -146,6 +146,7 @@ const shutdown = () => {
   // Let requests in flight finish, the fakes they may be using still up, before the database closes.
   server
     .stop()
+    .finally(() => library.settled())
     .finally(() => fakes?.stop())
     .finally(() => {
       db.close();

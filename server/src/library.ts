@@ -1,15 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  type Stats,
-  statSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { createFailureLog } from "./failure-log";
 import {
@@ -228,7 +220,7 @@ export function createLibrary({
     const original = originalPath({ id, format: photo.format });
     try {
       await writeThumbnail(path, thumbnailPath(id));
-      copyFileSync(path, original);
+      await copyFile(path, original);
       // The copy must be the file that was inspected, not one that replaced it meanwhile.
       if (!sameFile(inspected, statSync(path)) || statSync(original).size !== photo.bytes) {
         throw new Error("The file changed while it was being read");
@@ -287,7 +279,7 @@ export function createLibrary({
     db.query(
       `INSERT INTO rejections (id, source, file_name, reason, matched_file_name, matched_select_id,
          stored_path, already_posted, rejected_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, (SELECT id FROM selects WHERE id = ?), ?, ?, ?)`,
     ).run(
       id,
       file.source,
@@ -336,7 +328,7 @@ export function createLibrary({
           continue;
         }
         const target = freePath(dirs.rejected, entry.name);
-        moveFile(path, target);
+        await moveFile(path, target);
         try {
           recordRejection(
             { fileName: entry.name, source: "inbox", storedPath: target, alreadyPosted: false },
@@ -345,7 +337,7 @@ export function createLibrary({
           );
         } catch (error) {
           // Unrecorded, the file goes back to be seen again by the next scan.
-          moveFile(target, path);
+          await moveFile(target, path);
           throw error;
         }
         result.rejected++;
@@ -362,6 +354,11 @@ export function createLibrary({
 
   return {
     ingest,
+
+    /** Settles once the photo being added has been added or refused. */
+    settled(): Promise<void> {
+      return serially(async () => {});
+    },
 
     /** The folder watched for new files. */
     inboxDir: dirs.inbox,
@@ -403,7 +400,7 @@ export function createLibrary({
         case "reexport": {
           mkdirSync(dirs.held, { recursive: true });
           const held = join(dirs.held, randomUUID());
-          moveFile(path, held);
+          await moveFile(path, held);
           try {
             const rejection = recordRejection(
               { ...options, source: "upload", storedPath: held },
@@ -638,12 +635,12 @@ function freePath(dir: string, name: string): string {
 }
 
 /** Renames, or copies and removes when the target is on another filesystem. */
-function moveFile(from: string, to: string) {
+async function moveFile(from: string, to: string) {
   try {
     renameSync(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-    copyFileSync(from, to);
+    await copyFile(from, to);
     rmSync(from);
   }
 }
