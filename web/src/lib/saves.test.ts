@@ -8,7 +8,7 @@ function setup() {
   const fresh = createFreshness();
   const sent: string[] = [];
   const shown: string[] = [];
-  const requests: PromiseWithResolvers<string>[] = [];
+  const requests: ReturnType<typeof Promise.withResolvers<string>>[] = [];
   return {
     saves,
     fresh,
