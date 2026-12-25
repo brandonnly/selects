@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   copyFileSync,
   mkdirSync,
@@ -216,6 +216,27 @@ describe("a frame that cannot be rendered", () => {
 
     expect(response.status).toBe(404);
     expect(await response.text()).not.toContain(dataDir);
+  });
+
+  test("has no tag, and is logged only when the client is still there", async () => {
+    const id = await addSelect("portrait");
+    const [name = ""] = readdirSync(join(dataDir, "originals"));
+    writeFileSync(join(dataDir, "originals", name), "not a photo");
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [signal, logged] of [
+        [AbortSignal.abort(), 0],
+        [undefined, 1],
+      ] as const) {
+        const response = await request(`/api/selects/${id}/frame`, { signal });
+
+        expect(response.status).toBe(404);
+        expect(response.headers.get("etag")).toBeNull();
+        expect(log).toHaveBeenCalledTimes(logged);
+      }
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 
