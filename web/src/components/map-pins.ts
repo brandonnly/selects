@@ -15,15 +15,30 @@ export type Located = Select & { latitude: number; longitude: number };
 type Pin = {
   marker: L.Marker;
   element: HTMLElement;
-  image: HTMLImageElement;
   count: HTMLElement;
+  retry: () => void;
   group: PinGroup<Located>;
 };
 
 const MARGIN = 0.25;
 
+const RETRY_DELAYS_MS = [2_000, 10_000, 60_000];
+
 function pinImageUrl(id: string): string {
   return `/api/selects/${encodeURIComponent(id)}/thumbnail`;
+}
+
+function loadImage(image: HTMLImageElement, url: string): () => void {
+  let failures = 0;
+  const retry = () => {
+    if (image.isConnected && image.complete && image.naturalWidth === 0) image.src = url;
+  };
+  image.addEventListener("error", () => {
+    const delay = RETRY_DELAYS_MS[failures++];
+    if (delay !== undefined) setTimeout(retry, delay);
+  });
+  image.src = url;
+  return retry;
 }
 
 export function countSelects(count: number): string {
@@ -60,21 +75,25 @@ export function createPins(
 
   const create = (group: PinGroup<Located>, at: L.LatLngTuple): Pin => {
     const image = document.createElement("img");
-    image.src = pinImageUrl(group.lead.id);
     image.alt = "";
+    const retry = loadImage(image, pinImageUrl(group.lead.id));
     const count = document.createElement("span");
     count.ariaHidden = "true";
     count.className =
       "absolute bottom-1.5 left-1.5 bg-background/95 px-1 py-0.5 text-[11px] leading-none font-medium text-foreground tabular-nums";
     const icon = L.divIcon({ className: "selects-pin", html: image, iconSize: [PIN_SIZE, PIN_SIZE] });
     const marker = L.marker(at, { icon, keyboard: true }).addTo(map);
-    const pin: Pin = { marker, element: marker.getElement() as HTMLElement, image, count, group };
+    const pin: Pin = { marker, element: marker.getElement() as HTMLElement, count, retry, group };
     marker.on("click", () => open(pin));
-    marker.on("keydown", ({ originalEvent }) => {
-      if (originalEvent.repeat || (originalEvent.key !== "Enter" && originalEvent.key !== " ")) return;
+    // As on a button: Space acts when let go, or the rest of the press would land in what opened.
+    const onKey = ({ type, originalEvent }: L.LeafletKeyboardEvent) => {
+      const { key, repeat } = originalEvent;
+      if (key !== "Enter" && key !== " ") return;
       originalEvent.preventDefault();
-      open(pin);
-    });
+      if (!repeat && type === (key === "Enter" ? "keydown" : "keyup")) open(pin);
+    };
+    marker.on("keydown", onKey);
+    marker.on("keyup", onKey);
     return pin;
   };
 
@@ -88,7 +107,6 @@ export function createPins(
       if (pin.count.textContent !== String(length)) pin.count.textContent = String(length);
       if (!pin.count.isConnected) pin.element.append(pin.count);
     }
-    if (pin.image.complete && pin.image.naturalWidth === 0) pin.image.src = pinImageUrl(group.lead.id);
   };
 
   const draw = () => {
@@ -145,9 +163,13 @@ export function createPins(
     if (!covered || Math.floor(map.getZoom()) !== zoom) draw();
   };
 
+  const onOnline = () => {
+    for (const pin of pins.values()) pin.retry();
+  };
+
   map.on("move", onMove);
   map.on("moveend", draw);
-  window.addEventListener("online", draw);
+  window.addEventListener("online", onOnline);
 
   return {
     update(places: Located[]) {
@@ -162,7 +184,7 @@ export function createPins(
     remove() {
       map.off("move", onMove);
       map.off("moveend", draw);
-      window.removeEventListener("online", draw);
+      window.removeEventListener("online", onOnline);
       for (const { marker } of pins.values()) marker.remove();
       pins.clear();
     },

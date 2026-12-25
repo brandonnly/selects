@@ -92,9 +92,9 @@ describe("groupPlaces", () => {
     const spot = before[0] as PinGroup<Place>;
     const after = groupPlaces([{ ...spot.lead, id: "new" }, ...places]).at(5);
 
-    expect(leads(after)).toEqual(leads(before));
-    const joined = after.find(({ lead }) => lead.id === spot.lead.id);
-    expect(joined?.places).toHaveLength(spot.places.length + 1);
+    const [[lead, held], ...others] = ids(before) as [[string, string[]], ...[string, string[]][]];
+    expect(others.some(([, places]) => places.length > 1)).toBe(true);
+    expect(ids(after)).toEqual([[lead, ["new", ...held]], ...others]);
   });
 
   test("groups across the antimeridian", () => {
