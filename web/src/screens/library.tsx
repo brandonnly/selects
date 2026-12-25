@@ -7,7 +7,8 @@ import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type Listed, withUpload } from "@/lib/library";
+import { isBehind, type Listed, withUpload } from "@/lib/library";
+import { pollWhileVisible } from "@/lib/polling";
 import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -22,6 +23,7 @@ type UploadItem = {
 
 /** Uploads run this many at a time. */
 const PARALLEL_UPLOADS = 2;
+const INBOX_POLL_MS = 10_000;
 
 let nextUploadKey = 0;
 
@@ -76,6 +78,15 @@ export function LibraryScreen() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refresh]);
+
+  useEffect(
+    () =>
+      pollWhileVisible(async () => {
+        const answer = await api.library.newest.get().catch(() => undefined);
+        if (answer?.data && isBehind({ selects, rejections }, answer.data)) void refresh();
+      }, INBOX_POLL_MS),
+    [selects, rejections, refresh],
+  );
 
   const update = (key: number, change: Partial<UploadItem>) =>
     setUploads((items) => items.map((item) => (item.key === key ? { ...item, ...change } : item)));

@@ -29,10 +29,11 @@ Selects takes JPEG, PNG and TIFF files, by either route:
 - **Upload** on the Library screen: several files at once, up to 200 MB each. Tick "Mark new
   uploads as already posted" for photos that are on Instagram already; they stay in the Library
   but are never picked.
-- **The inbox**: the `inbox` folder in the data directory. It is scanned when the server starts
-  and every two minutes after, or at once with "Scan inbox". A file is taken once it has gone
-  ten seconds unchanged. An added file moves into Selects' storage; any other file moves to
-  `inbox/rejected` and its reason shows in the Library.
+- **The inbox**: the `inbox` folder in the data directory. It is looked at when the server starts
+  and every five seconds after. A JPEG or PNG is taken once it has gone ten seconds unchanged. A
+  TIFF, or a file that looks half copied or can't be read, is given two minutes; "Scan inbox" takes
+  it sooner. An added file moves into Selects' storage; any other file moves to `inbox/rejected`
+  and its reason shows in the Library.
 
 The original is kept byte for byte. A file identical to one added before is refused, even if
 that one was deleted. A likely re-export (the same picture, taken at the same moment) is held

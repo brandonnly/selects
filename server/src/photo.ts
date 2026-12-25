@@ -1,3 +1,4 @@
+import { closeSync, openSync, readSync, type Stats } from "node:fs";
 import exifr from "exifr";
 import sharp, { type Metadata } from "sharp";
 
@@ -68,6 +69,23 @@ export async function inspectPhoto(path: string): Promise<Photo | undefined> {
     phash,
     ...(await readCaptureData(path)),
   };
+}
+
+const JPEG_END = Buffer.from("ffd9", "hex");
+const PNG_END = Buffer.from("0000000049454e44ae426082", "hex");
+
+// A half-copied JPEG or TIFF can decode, so decoding alone does not show that a file is whole.
+export function endsLikeWholePhoto(path: string, file: Pick<Stats, "size" | "blocks">): boolean {
+  if (file.blocks * 512 < file.size) return false;
+  const tail = Buffer.alloc(PNG_END.length);
+  const fd = openSync(path, "r");
+  try {
+    const read = readSync(fd, tail, 0, tail.length, Math.max(0, file.size - tail.length));
+    const end = tail.subarray(0, read);
+    return end.equals(PNG_END) || end.subarray(-JPEG_END.length).equals(JPEG_END);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Writes a JPEG thumbnail, upright and in sRGB, no larger than 640 px on its long side. */

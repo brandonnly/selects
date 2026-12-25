@@ -352,6 +352,7 @@ function createRoutes(
     .delete("/api/selects/:id", ({ params, status }) =>
       lib.remove(params.id) ? status(204) : status(404, notFound),
     )
+    .get("/api/library/newest", () => lib.newest())
     .get("/api/rejections", () => lib.rejections())
     .post("/api/inbox/scan", () => lib.scanInbox())
     .post("/api/rejections/:id/accept", async ({ params, status }) => {

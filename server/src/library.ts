@@ -11,10 +11,12 @@ import {
   statSync,
 } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { type Clock, MINUTE, systemClock } from "./clock";
 import { createFailureLog } from "./failure-log";
 import {
   type CaptureData,
   EXTENSIONS,
+  endsLikeWholePhoto,
   type Format,
   hashDistance,
   inspectPhoto,
@@ -96,6 +98,8 @@ const UNSUPPORTED = "Not a JPEG, PNG or TIFF.";
 /** A file in the inbox modified more recently than this may still be copying in. */
 const INBOX_SETTLE_MS = 10_000;
 
+const INBOX_DOUBT_MS = 2 * MINUTE;
+
 export type ScanResult = { added: number; rejected: number };
 
 type SelectRow = {
@@ -147,11 +151,13 @@ export function createLibrary({
   db,
   dataDir,
   inboxSettleMs = INBOX_SETTLE_MS,
+  clock = systemClock,
 }: {
   db: Database;
   dataDir: string;
   /** How long an inbox file must have gone unchanged before it is taken. */
   inboxSettleMs?: number;
+  clock?: Pick<Clock, "now">;
 }) {
   const dirs = {
     originals: join(dataDir, "originals"),
@@ -304,32 +310,52 @@ export function createLibrary({
     return toRejection(saved);
   }
 
-  /** Inbox files that could not be processed. They are tried again on every scan. */
+  /** Inbox files that could not be added, or could not be moved out once they were. */
   const stuck = createFailureLog({
     failed: (count, reason) =>
       count === 1
-        ? `An inbox file could not be processed and was left in place (${reason}).`
-        : `${count} inbox files could not be processed and were left in place (${reason}).`,
-    over: "The inbox files that could not be processed have now been processed or removed.",
+        ? `An inbox file could not be added or moved out, and was left in place (${reason}).`
+        : `${count} inbox files could not be added or moved out, and were left in place (${reason}).`,
+    over: "The inbox files that could not be added or moved out have now been dealt with or removed.",
   });
+  const retryAt = new Map<string, number>();
+  const undecodedAtChange = new Map<string, number>();
 
-  async function scanInboxNow(): Promise<ScanResult> {
+  async function scanInboxNow({ everything }: { everything: boolean }): Promise<ScanResult> {
     mkdirSync(dirs.rejected, { recursive: true });
     const result: ScanResult = { added: 0, rejected: 0 };
-    const settled = Date.now() - inboxSettleMs;
+    const now = clock.now();
+    const settled = now - inboxSettleMs;
     const files = readdirSync(dirs.inbox, { withFileTypes: true }).filter(
       (entry) => entry.isFile() && !entry.name.startsWith("."),
     );
-    stuck.keepOnly(files.map((entry) => entry.name));
+    const names = new Set(files.map((entry) => entry.name));
+    stuck.keepOnly(names);
+    for (const remembered of [retryAt, undecodedAtChange]) {
+      for (const name of remembered.keys()) if (!names.has(name)) remembered.delete(name);
+    }
     for (const entry of files) {
+      if (!everything && now < (retryAt.get(entry.name) ?? 0)) continue;
       const path = join(dirs.inbox, entry.name);
       // One file that fails stays for the next scan and never holds up the rest.
       try {
         // The change time, which every write moves and no copier can set: a file still being
         // written is left alone even when the copier kept the photo's old modified time.
-        if (inboxSettleMs > 0 && statSync(path).ctimeMs > settled) continue;
+        const file = statSync(path);
+        if (inboxSettleMs > 0 && file.ctimeMs > settled) continue;
+        const inDoubt = !everything && file.ctimeMs > now - INBOX_DOUBT_MS;
+        if (
+          inDoubt &&
+          (undecodedAtChange.get(entry.name) === file.ctimeMs || !endsLikeWholePhoto(path, file))
+        ) {
+          continue;
+        }
 
         const ingested = await ingest(path, { fileName: entry.name, source: "inbox" });
+        if (inDoubt && ingested.status === "unsupported") {
+          undecodedAtChange.set(entry.name, file.ctimeMs);
+          continue;
+        }
         if (ingested.status === "added") {
           result.added++;
           stuck.ended(entry.name);
@@ -352,12 +378,14 @@ export function createLibrary({
         stuck.ended(entry.name);
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
+        retryAt.set(entry.name, clock.now() + INBOX_DOUBT_MS);
       }
     }
     stuck.say();
     return result;
   }
 
+  let looking: Promise<ScanResult> | undefined;
   let scanning: Promise<ScanResult> | undefined;
 
   return {
@@ -369,13 +397,26 @@ export function createLibrary({
     /**
      * Ingests every file in the inbox, moving refused ones to `inbox/rejected/`. Hidden files,
      * folders and files modified in the last few seconds are left alone. A scan asked for while
-     * one runs shares its result.
+     * one runs shares its result; one asked for during a look follows it and counts what it did.
      */
     scanInbox(): Promise<ScanResult> {
-      scanning ??= scanInboxNow().finally(() => {
+      const before = looking?.catch(() => undefined);
+      scanning ??= (async () => {
+        const seen = await before;
+        const { added, rejected } = await scanInboxNow({ everything: true });
+        return { added: added + (seen?.added ?? 0), rejected: rejected + (seen?.rejected ?? 0) };
+      })().finally(() => {
         scanning = undefined;
       });
       return scanning;
+    },
+
+    async lookInInbox(): Promise<ScanResult | undefined> {
+      if (scanning !== undefined || looking !== undefined) return undefined;
+      looking = scanInboxNow({ everything: false }).finally(() => {
+        looking = undefined;
+      });
+      return looking;
     },
 
     /**
@@ -476,6 +517,14 @@ export function createLibrary({
       rmSync(originalPath(found), { force: true });
       rmSync(thumbnailPath(id), { force: true });
       return true;
+    },
+
+    newest(): { select: string | null; rejection: string | null } {
+      const first = (sql: string) => db.query<{ id: string }, []>(sql).get()?.id ?? null;
+      return {
+        select: first("SELECT id FROM selects ORDER BY added_at DESC, rowid DESC LIMIT 1"),
+        rejection: first("SELECT id FROM rejections ORDER BY rejected_at DESC, rowid DESC LIMIT 1"),
+      };
     },
 
     /** Files refused at ingest, newest first. */

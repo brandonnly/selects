@@ -2,14 +2,20 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  truncateSync,
   utimesSync,
+  writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -18,6 +24,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, fixtures as fixtureSpecs, generateFixtures, makePhoto } from "./fixtures";
+import { createLibrary } from "./library";
 import { migrations } from "./migrations";
 
 let fixtureDir: string;
@@ -622,8 +629,8 @@ describe("the inbox", () => {
 
     /** What was printed since the last call. */
     const printed = () => lines.splice(0);
-    const ONE = /^An inbox file could not be processed and was left in place \(\w+\)\.$/;
-    const OVER = "The inbox files that could not be processed have now been processed or removed.";
+    const ONE = /^An inbox file could not be added or moved out, and was left in place \(\w+\)\.$/;
+    const OVER = "The inbox files that could not be added or moved out have now been dealt with or removed.";
 
     test("says it once however many scans it lasts, naming no file, and once when it is over", async () => {
       drop("square");
@@ -632,7 +639,9 @@ describe("the inbox", () => {
       for (let run = 0; run < 3; run++) expect(await scan()).toEqual({ added: 0, rejected: 0 });
       const said = printed();
       expect(said).toHaveLength(1);
-      expect(said[0]).toMatch(/^2 inbox files could not be processed and were left in place \(\w+\)\.$/);
+      expect(said[0]).toMatch(
+        /^2 inbox files could not be added or moved out, and were left in place \(\w+\)\.$/,
+      );
 
       chmodSync(thumbnails(), 0o700);
       expect(await scan()).toEqual({ added: 2, rejected: 0 });
@@ -683,6 +692,194 @@ describe("the inbox", () => {
       await scan();
       expect(printed()).toHaveLength(1);
     });
+  });
+
+  describe("looked at by the timer", () => {
+    const NOTHING = { added: 0, rejected: 0 };
+    const ADDED = { added: 1, rejected: 0 };
+    const names = { jpeg: "portrait", png: "square", tiff: "landscape" } as const;
+
+    let now: number;
+    let looked: ReturnType<typeof createLibrary>;
+    beforeEach(() => {
+      mkdirSync(inbox(), { recursive: true });
+      looked = createLibrary({ db, dataDir, clock: { now: () => now } });
+    });
+
+    const write = (name: string, bytes: Uint8Array) => writeFileSync(join(inbox(), name), bytes);
+    /** Sets the time to this long after the last change to a file in the inbox. */
+    const stillFor = (seconds: number) => {
+      now = Math.max(...waiting().map((name) => statSync(join(inbox(), name)).ctimeMs)) + seconds * 1000;
+    };
+    const waiting = () => readdirSync(inbox()).filter((name) => name !== "rejected");
+
+    test.each(["jpeg", "png"] as const)("takes a %s once it has been still for ten seconds", async (kind) => {
+      drop(names[kind]);
+      stillFor(9);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+      expect(waiting()).toEqual([]);
+    });
+
+    test("gives a TIFF, which nothing shows to be whole, two minutes, and takes it at once when asked", async () => {
+      drop("landscape");
+      stillFor(119);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+      stillFor(121);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+
+      write("other.tif", await makePhoto({ scene: 5, width: 300, height: 200, format: "tiff" }));
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+      expect(await looked.scanInbox()).toEqual(ADDED);
+    });
+
+    describe.each(["jpeg", "png", "tiff"] as const)("a %s whose copy pauses", (kind) => {
+      const whole = () => readFileSync(fixtures[names[kind]]);
+
+      test.each([10, 50, 90, 99, 99.9])("at %d percent is left, then taken whole", async (percent) => {
+        const bytes = whole();
+        const cut = Math.floor((bytes.length * percent) / 100);
+        const copies = {
+          "short.bin": bytes.subarray(0, cut),
+          "zeros.bin": Buffer.concat([bytes.subarray(0, cut), Buffer.alloc(bytes.length - cut)]),
+          "sparse.bin": bytes.subarray(0, cut),
+        };
+        for (const [name, part] of Object.entries(copies)) {
+          write(name, part);
+          if (name === "sparse.bin") truncateSync(join(inbox(), name), bytes.length);
+          for (const seconds of [11, 60, 119]) {
+            stillFor(seconds);
+            expect(await looked.lookInInbox()).toEqual(NOTHING);
+          }
+          expect(waiting()).toEqual([name]);
+
+          write(name, bytes);
+          stillFor(kind === "tiff" ? 121 : 11);
+          expect(await looked.lookInInbox()).toEqual(ADDED);
+          const [select] = looked.list();
+          expect(select?.bytes).toBe(bytes.length);
+          db.run("DELETE FROM selects");
+          db.run("DELETE FROM fingerprints");
+        }
+      });
+
+      test("and never goes on is rejected after two minutes", async () => {
+        write("cut.bin", whole().subarray(0, 5000));
+        stillFor(119);
+        expect(await looked.lookInInbox()).toEqual(NOTHING);
+        stillFor(121);
+        expect(await looked.lookInInbox()).toEqual({ added: 0, rejected: 1 });
+        expect(looked.rejections()).toMatchObject([{ fileName: "cut.bin", reason: "unsupported" }]);
+      });
+    });
+
+    test("leaves a photo whose end was written before its middle", async () => {
+      const bytes = readFileSync(fixtures.portrait);
+      write("holed.jpg", bytes.subarray(0, 8192));
+      const file = openSync(join(inbox(), "holed.jpg"), "r+");
+      writeSync(file, bytes, 16384, bytes.length - 16384, 16384);
+      closeSync(file);
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+
+      write("holed.jpg", bytes);
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+      expect(looked.list()[0]?.bytes).toBe(bytes.length);
+    });
+
+    test("leaves a photo whose second picture is still being copied", async () => {
+      const both = Buffer.concat([readFileSync(fixtures.portrait), readFileSync(fixtures.rotated)]);
+      write("both.jpg", both.subarray(0, both.length - 1000));
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+
+      write("both.jpg", both);
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+      expect(looked.list()[0]?.bytes).toBe(both.length);
+    });
+
+    test("decodes a damaged photo once, not on every look, until it is rejected", async () => {
+      const bytes = readFileSync(fixtures.portrait);
+      write("damaged.jpg", Buffer.concat([bytes.subarray(0, bytes.length / 2), bytes.subarray(-2)]));
+      let decodes = 0;
+      const count = () => void decodes++;
+      sharp.queue.on("change", count);
+      try {
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(NOTHING);
+        expect(decodes).toBeGreaterThan(0);
+        decodes = 0;
+        for (let look = 0; look < 20; look++) {
+          now += 5000;
+          expect(await looked.lookInInbox()).toEqual(NOTHING);
+        }
+        expect(decodes).toBe(0);
+      } finally {
+        sharp.queue.off("change", count);
+      }
+      stillFor(121);
+      expect(await looked.lookInInbox()).toEqual({ added: 0, rejected: 1 });
+    });
+
+    test("tries a file that failed again after two minutes, or at once when asked", async () => {
+      const said = spyOn(console, "error").mockImplementation(() => {});
+      const thumbnails = join(dataDir, "thumbnails");
+      mkdirSync(thumbnails, { recursive: true });
+      try {
+        for (const again of ["look", "scan"] as const) {
+          drop(again === "look" ? "square" : "portrait");
+          chmodSync(thumbnails, 0o500);
+          stillFor(11);
+          expect(await looked.lookInInbox()).toEqual(NOTHING);
+          chmodSync(thumbnails, 0o700);
+          now += 110_000;
+          expect(await looked.lookInInbox()).toEqual(NOTHING);
+          if (again === "look") now += 11_000;
+          expect(await (again === "look" ? looked.lookInInbox() : looked.scanInbox())).toEqual(ADDED);
+        }
+      } finally {
+        chmodSync(thumbnails, 0o700);
+        said.mockRestore();
+      }
+    });
+
+    test("never runs beside another look or a scan, and a scan counts the look it waited for", async () => {
+      drop("square");
+      drop("portrait", "second.jpg");
+      stillFor(11);
+
+      const look = looked.lookInInbox();
+      const second = looked.lookInInbox();
+      const scan = looked.scanInbox();
+      const shared = looked.scanInbox();
+      const third = looked.lookInInbox();
+
+      expect(await second).toBeUndefined();
+      expect(await third).toBeUndefined();
+      expect(await look).toEqual({ added: 2, rejected: 0 });
+      expect(await scan).toEqual({ added: 2, rejected: 0 });
+      expect(await shared).toEqual({ added: 2, rejected: 0 });
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+    });
+  });
+
+  test("names the newest select and rejection, as the lists have them", async () => {
+    const newest = async () => json(await request("/api/library/newest"));
+    expect(await newest()).toEqual({ select: null, rejection: null });
+
+    drop("square");
+    drop("portrait");
+    drop("text");
+    await scan();
+
+    const [select] = await library();
+    const [rejection] = await rejections();
+    expect(await newest()).toEqual({ select: select?.id, rejection: rejection?.id });
   });
 
   test("ignores hidden files and folders", async () => {
