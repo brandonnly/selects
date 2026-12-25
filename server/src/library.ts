@@ -385,7 +385,7 @@ export function createLibrary({
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
         failedAtChange.set(entry.name, {
-          ctimeMs: statSync(path, { throwIfNoEntry: false })?.ctimeMs,
+          ctimeMs: (await stat(path).catch(() => undefined))?.ctimeMs,
           retryAt: clock.now() + INBOX_RETRY_MS,
         });
       }

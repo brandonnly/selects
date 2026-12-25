@@ -907,9 +907,13 @@ describe("the inbox", () => {
         expect(await looked.lookInInbox()).toEqual(NOTHING);
         chmodSync(thumbnails, 0o700);
 
-        rmSync(join(dataDir, "inbox", "photo"));
-        await Bun.sleep(5);
-        drop("portrait", "photo");
+        const path = join(dataDir, "inbox", "photo");
+        const failed = statSync(path).ctimeMs;
+        do {
+          rmSync(path);
+          await Bun.sleep(1);
+          drop("portrait", "photo");
+        } while (statSync(path).ctimeMs === failed);
         stillFor(11);
         expect(await looked.lookInInbox()).toEqual(ADDED);
       } finally {
