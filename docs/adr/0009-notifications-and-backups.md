@@ -27,8 +27,9 @@ a copy holds the Instagram token, so each choice leans towards sending and keepi
 - **The publisher tells how each post settles** (published, failed for good, or left needing a
   check), whether a slot or Post now made it, and whenever Instagram decides it later. Dry runs
   and what the owner says by hand on the Posted screen are not told. The scheduler's notify hook
-  ([ADR 0007](0007-scheduling.md)) runs the token and pool checks after each slot; a timer runs
-  them every minute too.
+  ([ADR 0007](0007-scheduling.md)) runs the token and pool checks after each slot, or once for
+  slots settled together ([ADR 0013](0013-grouped-slot-notices.md)); a timer runs them every
+  minute too.
 - **The token event repeats once a day until fixed.** It fires while the known expiry is within
   7 days, or once Instagram refuses the token. A token whose expiry is unknown (never refreshed)
   is told only once refused: its expiry is never guessed.
