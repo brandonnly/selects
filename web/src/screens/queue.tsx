@@ -15,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { pollWhileVisible } from "@/lib/polling";
-import { createSaves } from "@/lib/saves";
+import { createQueueSync, type QueueView } from "@/lib/queue-sync";
 import { backInPool, describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
@@ -23,7 +23,6 @@ import { Screen } from "./screen";
 const POLL_MS = 30_000;
 
 type ScheduleView = NonNullable<Awaited<ReturnType<typeof api.schedule.get>>["data"]>;
-type QueueView = { queue: Select[]; pool: Select[] };
 
 export function QueueScreen() {
   const [view, setView] = useState<ScheduleView | undefined>();
@@ -60,58 +59,36 @@ export function QueueScreen() {
   );
 
   // Queue changes go one after another, and one that a newer change has replaced is not sent: each
-  // save holds the whole queue. Only the answer to the latest counts: it says what was saved, and
-  // the queue is read again when that is not what shows. A read waits for the changes on their way,
-  // and is shown only if no change was started while it ran and no read that began after it has been
-  // shown: an older read never replaces a newer queue.
-  const [saves] = useState(createSaves);
-  const reads = useRef(0);
-  const shownRead = useRef(0);
-  const readQueue = useCallback(async () => {
-    const mine = saves.started();
-    const read = ++reads.current;
-    let failed = true;
-    try {
-      const { data, error } = await api.queue.get();
-      if (data && mine === saves.started() && read > shownRead.current) {
-        shownRead.current = read;
-        setQueue(data);
-      }
-      failed = error !== null;
-    } catch {}
-    // How a read went says nothing about now once a later one has been shown.
-    if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
-  }, [saves]);
-  const loadQueue = useCallback(() => saves.whenOver(() => void readQueue()), [saves, readQueue]);
+  // save holds the whole queue. An older read never replaces a newer queue.
+  const [sync] = useState(() =>
+    createQueueSync({
+      read: () => api.queue.get(),
+      // Next up changes with the queue: a schedule read overlapping it is not shown.
+      save: async (selectIds) => {
+        const { answer } = await track(fresh, () =>
+          api.queue.put({ selectIds }, { query: { answer: "ids" } }),
+        );
+        return answer;
+      },
+      show: setQueue,
+      showLoadFailed: (failed) => setLoadError((current) => ({ ...current, queue: failed })),
+      showSaveFailed: setQueueError,
+      onAnswer: () => void loadSchedule(),
+    }),
+  );
   const retry = () => {
     void loadSchedule();
-    loadQueue();
+    void sync.load();
   };
 
   useEffect(() => {
     void loadSchedule();
-    loadQueue();
+    void sync.load();
     return pollWhileVisible(() => {
       void loadSchedule();
-      loadQueue();
+      void sync.load();
     }, POLL_MS);
-  }, [loadSchedule, loadQueue]);
-
-  const changeQueue = (next: QueueView) => {
-    setQueue(next);
-    const selectIds = next.queue.map((select) => select.id);
-    void saves.save(
-      // Next up changes with the queue: a schedule read overlapping it is not shown.
-      () => track(fresh, () => api.queue.put({ selectIds }, { query: { answer: "ids" } })),
-      ({ answer: { data, error } }) => {
-        setQueueError(error !== null);
-        const saved = data && "selectIds" in data ? data.selectIds : undefined;
-        if (!error && saved?.join() !== selectIds.join()) loadQueue();
-        void loadSchedule();
-      },
-      () => setQueueError(true),
-    );
-  };
+  }, [loadSchedule, sync]);
 
   const nextUp = useMemo(
     () =>
@@ -195,10 +172,10 @@ export function QueueScreen() {
                 <QueueList
                   selects={queue.queue}
                   nextUp={nextUp}
-                  onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
+                  onMove={(from, to) => sync.change({ ...queue, queue: move(queue.queue, from, to) })}
                   onRemove={(id) => {
                     const removed = queue.queue.find((select) => select.id === id);
-                    changeQueue({
+                    sync.change({
                       queue: queue.queue.filter((select) => select.id !== id),
                       pool: removed === undefined ? queue.pool : backInPool(queue.pool, removed),
                     });
@@ -208,7 +185,7 @@ export function QueueScreen() {
               <Pool
                 pool={queue.pool}
                 onAdd={(select) =>
-                  changeQueue({
+                  sync.change({
                     queue: [...queue.queue, select],
                     pool: queue.pool.filter((other) => other.id !== select.id),
                   })
