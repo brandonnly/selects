@@ -2,6 +2,7 @@ import type { GalleryPost, GalleryView, Post } from "@selects/server";
 import { ExternalLink } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
+import { DryRunPicture } from "@/components/dry-run-picture";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
 import { describeGallery, galleryPolling, postName } from "@/lib/gallery";
@@ -401,12 +402,7 @@ function DryRunRow({ post, dates }: { post: Post; dates: Intl.DateTimeFormat }) 
   const report = post.report;
   return (
     <li className="flex flex-col gap-6 py-5 sm:flex-row sm:items-start">
-      <img
-        src={`/api/posts/${encodeURIComponent(post.id)}/frame`}
-        alt="The frame this dry run rendered"
-        loading="lazy"
-        className="aspect-[4/5] w-full max-w-40 shrink-0 rounded-sm border bg-muted object-contain"
-      />
+      <DryRunPicture postId={post.id} />
       <div className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
         <span className="text-xs text-muted-foreground">{dates.format(post.createdAt)}</span>
         <p className="whitespace-pre-wrap break-words">{post.caption}</p>

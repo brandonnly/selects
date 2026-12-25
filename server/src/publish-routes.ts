@@ -1,7 +1,9 @@
 import { Elysia, t } from "elysia";
 import type { BucketConfig, InstagramMode } from "./config";
+import { FRAME_WIDTH } from "./frame";
 import { InstagramError } from "./instagram";
 import type { InstagramAccount } from "./instagram-account";
+import { shrinkJpeg } from "./photo";
 import type { Publisher } from "./publisher";
 import type { Settings } from "./settings";
 
@@ -152,13 +154,24 @@ export function publishRoutes({ publisher, account, settings, bucket, instagram 
           ),
         },
       )
-      .get("/api/posts/:id/frame", ({ params, status }) => {
-        const frame = publisher.dryRunFrame(params.id);
-        if (frame === undefined) return status(404, notFound);
-        return new Response(Bun.file(frame), {
-          headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=31536000, immutable" },
-        });
-      })
+      .get(
+        "/api/posts/:id/frame",
+        async ({ params, query, status }) => {
+          const frame = publisher.dryRunFrame(params.id);
+          if (frame === undefined) return status(404, notFound);
+          const smaller =
+            query.width === undefined
+              ? undefined
+              : await shrinkJpeg(frame, query.width).catch(() => undefined);
+          return new Response(smaller ?? Bun.file(frame), {
+            headers: {
+              "content-type": "image/jpeg",
+              "cache-control": "private, max-age=31536000, immutable",
+            },
+          });
+        },
+        { query: t.Object({ width: t.Optional(t.Integer({ minimum: 120, maximum: FRAME_WIDTH })) }) },
+      )
   );
 }
 
