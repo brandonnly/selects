@@ -7,7 +7,8 @@ import sharp from "sharp";
 import { type Bucket, BucketError, createBucket } from "./bucket";
 import { createCaptionStore } from "./caption-store";
 import { createCaptures } from "./capture";
-import { createFakeClock, type FakeClock, MINUTE } from "./clock";
+import { CLEANUP_CAP } from "./cleanup-waits";
+import { createFakeClock, DAY, type FakeClock, MINUTE } from "./clock";
 import { BucketSettings } from "./config";
 import { openDatabase } from "./db";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
@@ -127,6 +128,9 @@ async function postNow(publisher: Publisher, selectId: string, options: { dryRun
   if (result.status !== "started") throw new Error(`publish was ${result.status}`);
   return result.done;
 }
+
+/** The time between two runs of the timer. */
+const RUN = MINUTE / 2;
 
 /** Runs the retries that are due after the clock moves on by `ms`. */
 async function after(publisher: Publisher, ms: number) {
@@ -818,7 +822,7 @@ describe("location privacy while publishing", () => {
     expect(fakeBucket.objects.size).toBe(2);
 
     deletesFail = false;
-    await parts.publisher.runDue();
+    await after(parts.publisher, RUN);
     expect(fakeBucket.objects.size).toBe(0);
   });
 
@@ -1254,7 +1258,7 @@ describe("a post settling", () => {
   });
 });
 
-describe("the log while frames cannot be deleted from the bucket", () => {
+describe("while frames cannot be deleted from the bucket", () => {
   let lines: string[];
   let spies: { mockRestore(): void }[];
   beforeEach(() => {
@@ -1272,6 +1276,7 @@ describe("the log while frames cannot be deleted from the bucket", () => {
 
   const DENIED = "The bucket refused to delete the object (AccessDenied).";
   const BUSY = "The bucket refused to delete the object (SlowDown).";
+  const SILENT = "The bucket did not answer in time to delete the object.";
   const OVER = "The frames that could not be deleted from the bucket are now gone.";
 
   /** A publisher whose bucket refuses to delete each key in `refused`, for the reason given. */
@@ -1283,7 +1288,12 @@ describe("the log while frames cannot be deleted from the bucket", () => {
       delete: async (key) => {
         tried.push(key);
         const reason = refused.get(key) ?? refused.get("every key");
-        if (reason !== undefined) throw new BucketError(reason);
+        if (reason !== undefined) {
+          const error = new BucketError(reason);
+          if (reason === DENIED) error.bucketWide = "no-permission";
+          if (reason === SILENT) error.bucketWide = "no-answer";
+          throw error;
+        }
         return bucket.delete(key);
       },
     });
@@ -1308,46 +1318,268 @@ describe("the log while frames cannot be deleted from the bucket", () => {
 
   const FIVE = [1, 2, 3, 4, 5].map((n) => `frames/secret-${n}.jpg`);
 
-  test("says it once however long it lasts, and once when it is over, while every key is tried on every run", async () => {
+  /** Runs the timer for `ms`, and gives the keys tried on each run that tried any, by its time. */
+  async function triesOver(publisher: Publisher, tried: string[], ms: number) {
+    const tries: { at: number; keys: string[] }[] = [];
+    const start = clock.now();
+    while (clock.now() - start < ms) {
+      tried.length = 0;
+      await after(publisher, RUN);
+      if (tried.length > 0) tries.push({ at: (clock.now() - start) / MINUTE, keys: [...tried] });
+    }
+    return tries;
+  }
+
+  test("tries again as quickly as ever at first, then less often, up to a cap", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = ""] = FIVE;
+    for (const reason of [DENIED, BUSY, SILENT]) {
+      refused.set("every key", reason);
+      discard(first);
+
+      const tries = await triesOver(publisher, tried, 20 * MINUTE);
+
+      expect(tries.map(({ at }) => at)).toEqual([0.5, 1, 1.5, 2, 3, 5, 10, 15, 20]);
+      refused.clear();
+      await after(publisher, CLEANUP_CAP);
+      expect(waiting()).toEqual([]);
+    }
+  });
+
+  test("asks about one key when the bucket refuses them all, a different one each time", async () => {
     const { publisher, refused, tried } = refusing();
     refused.set("every key", DENIED);
     discard(...FIVE);
 
-    for (let run = 0; run < 4; run++) await after(publisher, MINUTE / 2);
+    const tries = await triesOver(publisher, tried, 15 * MINUTE);
+
+    // Each new key is tried once for itself, then one stands for all.
+    expect(tries.map(({ keys }) => keys.join())).toEqual([FIVE.join(), ...FIVE, ...FIVE.slice(0, 2)]);
+    expect(waiting()).toEqual(FIVE);
+
+    refused.clear();
+    await after(publisher, CLEANUP_CAP);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("asks nothing more of a bucket that does not answer until its wait is over, and says how many wait", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", SILENT);
+    discard(...FIVE);
+
+    await after(publisher, RUN);
+    expect(tried).toHaveLength(1);
+    await after(publisher, RUN);
+    expect(tried).toHaveLength(2);
+    expect(printed()).toEqual([
+      `5 frames could not be deleted from the bucket; they will be tried again: ${SILENT}`,
+    ]);
+
+    refused.clear();
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([]);
+    expect(printed()).toEqual([OVER]);
+  });
+
+  test("tries every key for itself when the refusal may be about the key", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = "", second = ""] = FIVE;
+    refused.set(first, BUSY).set(second, BUSY);
+    discard(...FIVE);
+
+    await after(publisher, RUN);
+
+    expect(tried).toEqual(FIVE);
+    expect(waiting()).toEqual([first, second]);
+  });
+
+  test("tries a new key at once whatever waits, without putting off the others", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = "", second = "", third = ""] = FIVE;
+    for (const reason of [DENIED, SILENT]) {
+      refused.set("every key", reason);
+      discard(first, second);
+      await triesOver(publisher, tried, 10 * MINUTE);
+
+      // The next try is five minutes after the last, with or without a new key in between.
+      await triesOver(publisher, tried, 2 * MINUTE);
+      discard(third);
+      const tries = await triesOver(publisher, tried, 3 * MINUTE);
+      expect(tries[0]).toEqual({ at: 0.5, keys: [third] });
+      expect(tries.slice(1)).toEqual([{ at: 3, keys: [expect.any(String)] }]);
+
+      refused.clear();
+      await after(publisher, CLEANUP_CAP);
+      expect(waiting()).toEqual([]);
+    }
+  });
+
+  test("tries every waiting key at once when a new one is deleted", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = "", second = "", third = "", fourth = ""] = FIVE;
+    refused.set(first, DENIED).set(second, DENIED).set(third, BUSY);
+    discard(first, second, third);
+    await triesOver(publisher, tried, 10 * MINUTE + RUN);
+
+    refused.clear();
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([first, second, third]);
+    discard(fourth);
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("tries every waiting key on the next run once a post's own frame is deleted", async () => {
+    const { publisher, account, refused, tried } = refusing();
+    await connect(account);
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await triesOver(publisher, tried, 10 * MINUTE);
+
+    refused.clear();
+    await postNow(publisher, await addSelect("portrait"));
+    expect(waiting()).toEqual(FIVE);
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("tries every waiting key once one of them left the record another way", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await triesOver(publisher, tried, 10 * MINUTE);
+
+    refused.clear();
+    db.query("DELETE FROM bucket_cleanup WHERE key = ?").run(FIVE[0] ?? "");
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("deletes the rest although one key is refused for good", async () => {
+    const { publisher, refused } = refusing();
+    const [first = ""] = FIVE;
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await after(publisher, RUN);
+
+    refused.clear();
+    refused.set(first, DENIED);
+    // It is the first to be asked about, and its answer stands for the rest only until the next run.
+    await after(publisher, RUN);
+    expect(waiting()).toEqual(FIVE);
+    await after(publisher, RUN);
+    expect(waiting()).toEqual([first]);
+  });
+
+  test("never drops a key or leaves one untried, over a day of refusals of every kind", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = "", second = ""] = FIVE;
+    refused.set("every key", DENIED).set(first, BUSY).set(second, SILENT);
+    discard(...FIVE);
+
+    const tries = await triesOver(publisher, tried, DAY);
+
+    expect(waiting()).toEqual(FIVE);
+    const lastHour = tries.filter(({ at }) => at > 23 * 60).flatMap(({ keys }) => keys);
+    expect(new Set(lastHour)).toEqual(new Set(FIVE));
+  });
+
+  test("never waits longer than the cap when the clock is set back", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await triesOver(publisher, tried, 10 * MINUTE);
+
+    refused.clear();
+    for (const back of [4 * MINUTE, DAY]) {
+      clock.advance(-back);
+      await publisher.runDue();
+      expect(waiting()).toEqual([]);
+      refused.set("every key", BUSY);
+      discard(...FIVE);
+      await triesOver(publisher, tried, 10 * MINUTE);
+      refused.clear();
+    }
+  });
+
+  test("leaves the other mode's keys alone, on the record", async () => {
+    const { publisher, refused, tried } = refusing();
+    const [first = ""] = FIVE;
+    db.query("INSERT INTO bucket_cleanup (key, added_at, mode) VALUES ('frames/live.jpg', 0, 'live')").run();
+    refused.set("every key", DENIED);
+    discard(first);
+    await triesOver(publisher, tried, 10 * MINUTE);
+    refused.clear();
+    await after(publisher, CLEANUP_CAP);
+
+    expect(tried).not.toContain("frames/live.jpg");
+    expect(waiting()).toEqual(["frames/live.jpg"]);
+  });
+
+  test("tries every key afresh after a restart", async () => {
+    const { publisher, refused, tried, wrapBucket } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await triesOver(publisher, tried, 10 * MINUTE);
+
+    tried.length = 0;
+    await setup({ wrapBucket }).publisher.runDue();
+    expect(tried).toEqual(FIVE);
+  });
+
+  test("says it once however long it lasts, and once when it is over", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+
+    await triesOver(publisher, tried, DAY);
 
     expect(printed()).toEqual([
       `5 frames could not be deleted from the bucket; they will be tried again: ${DENIED}`,
     ]);
-    expect(tried).toEqual([...FIVE, ...FIVE, ...FIVE, ...FIVE]);
     expect(waiting()).toEqual(FIVE);
 
     refused.clear();
-    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+    await triesOver(publisher, tried, CLEANUP_CAP);
 
     expect(printed()).toEqual([OVER]);
     expect(waiting()).toEqual([]);
   });
 
-  test("says a new reason, for one key or for all, and is over only once the last is gone", async () => {
-    const { publisher, refused } = refusing();
-    const [first = "", second = ""] = FIVE;
-    refused.set(first, DENIED).set(second, DENIED);
-    discard(first, second);
-    await after(publisher, MINUTE / 2);
+  test("says a new reason once for all the keys it stands for", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await triesOver(publisher, tried, 10 * MINUTE);
     printed();
 
-    refused.set(second, BUSY);
-    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+    refused.set("every key", SILENT);
+    await triesOver(publisher, tried, DAY);
     expect(printed()).toEqual([
-      `A frame could not be deleted from the bucket; it will be tried again: ${BUSY}`,
+      `5 frames could not be deleted from the bucket; they will be tried again: ${SILENT}`,
+    ]);
+  });
+
+  test("says a new reason for one key, and is over only once the last is gone", async () => {
+    const { publisher, refused } = refusing();
+    const [first = "", second = ""] = FIVE;
+    refused.set(first, BUSY).set(second, BUSY);
+    discard(first, second);
+    await after(publisher, RUN);
+    printed();
+
+    refused.set(second, DENIED);
+    for (let run = 0; run < 2; run++) await after(publisher, RUN);
+    expect(printed()).toEqual([
+      `A frame could not be deleted from the bucket; it will be tried again: ${DENIED}`,
     ]);
 
     refused.delete(second);
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     expect(printed()).toEqual([]);
 
     refused.clear();
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     expect(printed()).toEqual([OVER]);
   });
 
@@ -1356,11 +1588,11 @@ describe("the log while frames cannot be deleted from the bucket", () => {
     const [first = "", second = ""] = FIVE;
     refused.set("every key", DENIED);
     discard(first);
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     printed();
 
     discard(second);
-    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+    for (let run = 0; run < 2; run++) await after(publisher, RUN);
 
     expect(printed()).toEqual([
       `A frame could not be deleted from the bucket; it will be tried again: ${DENIED}`,
@@ -1376,7 +1608,7 @@ describe("the log while frames cannot be deleted from the bucket", () => {
     const failure = `A frame could not be deleted from the bucket; it will be tried again: ${DENIED}`;
     expect(printed()).toEqual([`Post ${post.id} published.`, failure]);
 
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     expect(printed()).toEqual([]);
   });
 
@@ -1385,16 +1617,16 @@ describe("the log while frames cannot be deleted from the bucket", () => {
     const [first = ""] = FIVE;
     refused.set("every key", DENIED);
     discard(first);
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     printed();
 
     db.query("DELETE FROM bucket_cleanup").run();
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     expect(printed()).toEqual([OVER]);
 
     // Nothing of it is left: the same key failing again is said again.
     discard(first);
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     expect(printed()).toHaveLength(1);
   });
 
@@ -1402,11 +1634,11 @@ describe("the log while frames cannot be deleted from the bucket", () => {
     const { publisher, refused, wrapBucket } = refusing();
     refused.set("every key", DENIED);
     discard(...FIVE);
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
     const before = printed();
 
     const restarted = setup({ wrapBucket });
-    for (let run = 0; run < 2; run++) await after(restarted.publisher, MINUTE / 2);
+    for (let run = 0; run < 2; run++) await after(restarted.publisher, RUN);
 
     expect(before).toHaveLength(1);
     expect(printed()).toEqual(before);
@@ -1424,7 +1656,7 @@ describe("the log while frames cannot be deleted from the bucket", () => {
     });
     discard(first);
 
-    await after(publisher, MINUTE / 2);
+    await after(publisher, RUN);
 
     expect(printed()).toEqual([
       "A frame could not be deleted from the bucket; it will be tried again: Something went wrong (ENOENT).",

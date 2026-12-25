@@ -582,6 +582,44 @@ describe("remove from gallery", () => {
     expect(objectKeys()).toEqual(["posts.json"]);
   });
 
+  test("leaves images that fail to delete to the next run, whatever older ones are waiting for", async () => {
+    let deletesFail = true;
+    const tried: string[] = [];
+    const parts = setup({
+      wrapBucket: (bucket) => ({
+        ...bucket,
+        delete: async (key) => {
+          tried.push(key);
+          if (!deletesFail) return bucket.delete(key);
+          const error = new BucketError("The bucket refused to delete the object.");
+          error.bucketWide = "no-permission";
+          throw error;
+        },
+      }),
+    });
+    await connect(parts.account);
+    const post = await postNow(parts, await addSelect("portrait"));
+    db.query("INSERT INTO bucket_cleanup (key, added_at, mode) VALUES ('frames/older.jpg', 0, 'fake')").run();
+    for (let run = 0; run < 20; run++) {
+      clock.advance(30 * 1000);
+      await parts.publisher.runDue();
+    }
+
+    parts.gallery.remove(post.id);
+    await parts.gallery.settled();
+    const images = objectKeys().filter((key) => key !== "posts.json");
+    expect(images).toHaveLength(2);
+    tried.length = 0;
+    clock.advance(30 * 1000);
+    await parts.publisher.runDue();
+    expect(tried.toSorted()).toEqual(images.toSorted());
+
+    deletesFail = false;
+    clock.advance(5 * 60 * 1000);
+    await parts.publisher.runDue();
+    expect(objectKeys()).toEqual(["posts.json"]);
+  });
+
   test("never forgets an image when recording it for deletion fails", async () => {
     const parts = setup();
     await connect(parts.account);

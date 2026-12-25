@@ -24,7 +24,7 @@ type Wait = { failures: number; nextAt: number; reason: string };
  * Memory only, so a restart tries every key afresh.
  */
 export function createCleanupWaits(clock: Clock) {
-  /** The keys refused since the bucket last deleted one, the one asked about longest ago first. */
+  /** The keys refused since the bucket last deleted one, in the order to ask about them. */
   const waits = new Map<string, Wait>();
   /** The wait of every key whose last refusal was about the bucket: one object, held by each. */
   let shared: Wait | undefined;

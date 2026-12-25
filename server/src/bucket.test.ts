@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createBucket } from "./bucket";
+import { type BucketError, createBucket } from "./bucket";
 import { BucketSettings } from "./config";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
 
@@ -143,6 +143,26 @@ describe("the bucket", () => {
     await bucket.delete(key);
 
     expect(fake.objects.has(key)).toBe(false);
+  });
+
+  test("tells a failure about the bucket from one that may be about the key", async () => {
+    const failure = (from = createBucket(settings())) =>
+      from.delete(from.newKey()).then(
+        () => undefined,
+        (error: BucketError) => error.bucketWide ?? "key",
+      );
+
+    fake.failNext();
+    expect(await failure()).toBe("key");
+
+    const badKeys = { ...FAKE_BUCKET_KEYS, accessKeyId: "ANOTHERKEY" };
+    const refused = createBucket(new BucketSettings(fake.endpoint, fake.name, "auto", undefined, badKeys));
+    expect(await failure(refused)).toBe("no-permission");
+
+    fake.hang(true);
+    expect(await failure(createBucket(settings(), { timeoutMs: 100 }))).toBe("no-answer");
+    await fake.stop();
+    expect(await failure()).toBe("no-answer");
   });
 
   test("reports a failed upload without the keys in its message", async () => {
