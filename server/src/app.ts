@@ -330,7 +330,7 @@ function createRoutes(
       },
       { query: framePreviewQuery },
     )
-    .use(captureRoutes({ captures, zones }))
+    .use(captureRoutes({ captures, zones, gallery }))
     .get("/api/frame", () => ({
       settings: settings.frame(),
       typefaces: TYPEFACES.map(({ id, name }) => ({ id, name })),
@@ -350,7 +350,7 @@ function createRoutes(
     .use(notifyRoutes({ notifier, backups }))
     .use(scheduleRoutes({ scheduler, library: lib, captures, settings }))
     .delete("/api/selects/:id", ({ params, status }) =>
-      lib.remove(params.id) ? status(204) : status(404, notFound),
+      gallery.withholding(params.id, () => lib.remove(params.id)) ? status(204) : status(404, notFound),
     )
     .get("/api/rejections", () => lib.rejections())
     .post("/api/inbox/scan", () => lib.scanInbox())

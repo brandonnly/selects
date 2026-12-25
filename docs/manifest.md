@@ -112,10 +112,11 @@ and alt text become the ones Selects built, when it was posted, from the same te
 hashtags without the coordinates. A caption or alt text written by hand for the select cannot be
 cleaned of coordinates safely, so it is listed as an empty string.
 
-The rewrite happens on the next run of the gallery's timer, every 30 seconds, while the bucket
-accepts writes. It does not happen while Selects is stopped, or while it runs in the other mode
-(fake or live) from the one the post was made in. Copies a reader or cache took before then are
-beyond Selects' reach.
+The rewrite starts as soon as the change is saved, ahead of any image waiting to be written, and is
+retried while the bucket refuses writes. A location shown again is listed on a later run: the
+gallery's timer runs every 30 seconds. No rewrite happens while Selects is stopped, or while it
+runs in the other mode (fake or live) from the one the post was made in. Copies a reader or cache
+took before then are beyond Selects' reach.
 
 ## Removing a post
 

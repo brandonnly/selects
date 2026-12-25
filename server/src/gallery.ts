@@ -35,6 +35,9 @@ const MANIFEST_HEADERS: ObjectHeaders = {
 /** The wait before each retry of a failed write: then once an hour, for as long as it fails. */
 const RETRY_DELAYS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE] as const;
 
+/** The wait after a manifest that withholds something first fails: the timer's next run tries it again. */
+const WITHHOLD_RETRY = 1000;
+
 /** Decimal places kept in a published coordinate: about 11 m, as the frame prints a decimal one. */
 const COORDINATE_PLACES = 4;
 
@@ -164,6 +167,7 @@ export function createGallery(options: GalleryOptions) {
     failedHash: undefined as string | undefined,
     /** Counts given-up manifest writes that landed late, each of which may have replaced a newer one. */
     lateWrites: 0,
+    located: new Set<string>(),
   };
 
   const rowOf = (postId: string) =>
@@ -228,6 +232,8 @@ export function createGallery(options: GalleryOptions) {
     if (waiting) return tail;
     waiting = true;
     tail = tail
+      // A run opens with reads that block: the save that asked for it answers first.
+      .then(() => Bun.sleep(0))
       .then(() => {
         waiting = false;
         return runDueNow();
@@ -298,7 +304,11 @@ export function createGallery(options: GalleryOptions) {
            AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY added_at, post_id`,
       )
       .all(mode, clock.now());
-    for (const row of due) await writeImage(bucket, row);
+    for (const { post_id } of due) {
+      await writeManifest(bucket, { onlyToWithhold: true });
+      const row = rowOf(post_id);
+      if (row?.state === "writing") await writeImage(bucket, row);
+    }
     await writeManifest(bucket);
   }
 
@@ -429,7 +439,7 @@ export function createGallery(options: GalleryOptions) {
     };
   }
 
-  async function writeManifest(bucket: Bucket): Promise<void> {
+  async function writeManifest(bucket: Bucket, { onlyToWithhold = false } = {}): Promise<void> {
     const any = db
       .query<{ n: number }, [InstagramMode]>("SELECT COUNT(*) AS n FROM gallery_posts WHERE mode = ?")
       .get(mode);
@@ -463,6 +473,12 @@ export function createGallery(options: GalleryOptions) {
       .map((row) => ({ postId: row.post_id, key: row.frame_key }));
     const { body, hash } = build(base);
     if (hash !== manifest.hash) {
+      const located = new Set(
+        (JSON.parse(body) as Manifest).posts.filter((post) => post.location !== null).map((post) => post.id),
+      );
+      const withholds =
+        removing.length + framesWithheld.length > 0 || [...manifest.located].some((id) => !located.has(id));
+      if (onlyToWithhold && !withholds) return;
       // A privacy change or a removal never waits behind the backoff of an earlier manifest.
       if (hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
       if (manifest.nextAt > clock.now()) return;
@@ -472,7 +488,7 @@ export function createGallery(options: GalleryOptions) {
           // A write given up on that landed anyway, maybe over a newer one. The manifest is
           // shared, so it is never deleted: it is written again at once.
           manifest.lateWrites++;
-          Object.assign(manifest, { hash: undefined, nextAt: 0 });
+          Object.assign(manifest, { hash: undefined, nextAt: 0, located });
           void runDue();
         });
         // A late write that landed while this one was on its way may have landed after it: then
@@ -483,18 +499,22 @@ export function createGallery(options: GalleryOptions) {
           failures: 0,
           nextAt: 0,
           failedHash: undefined,
+          located,
         });
         if (manifest.lateWrites !== lateBefore) void runDue();
       } catch (error) {
-        const delay = RETRY_DELAYS[Math.min(manifest.failures, RETRY_DELAYS.length - 1)] ?? MINUTE;
+        const soon = withholds && hash !== manifest.failedHash;
+        const delay = soon
+          ? WITHHOLD_RETRY
+          : (RETRY_DELAYS[Math.min(manifest.failures, RETRY_DELAYS.length - 1)] ?? MINUTE);
         Object.assign(manifest, {
           error: describe(error),
-          failures: manifest.failures + 1,
+          failures: soon ? 0 : manifest.failures + 1,
           nextAt: clock.now() + delay,
           failedHash: hash,
         });
         console.error(
-          `Gallery: the manifest could not be written; trying again in ${delay / MINUTE} minutes (${manifest.error})`,
+          `Gallery: the manifest could not be written; trying again ${soon ? "on the next run" : `in ${delay / MINUTE} minutes`} (${manifest.error})`,
         );
         return;
       }
@@ -567,6 +587,23 @@ export function createGallery(options: GalleryOptions) {
     }
   }
 
+  function postsLocating(selectId: string): string[] {
+    const now = captures.published(selectId);
+    if (now === undefined || now.latitude === null || now.longitude === null) return [];
+    return db
+      .query<{ post_id: string; capture: string }, [InstagramMode, string]>(
+        `SELECT g.post_id, p.capture FROM gallery_posts g
+           JOIN posts p ON p.id = g.post_id JOIN post_selects s ON s.post_id = g.post_id
+          WHERE g.mode = ? AND g.state = 'written' AND s.select_id = ?`,
+      )
+      .all(mode, selectId)
+      .filter(({ capture }) => {
+        const sent = snapshotOf(capture);
+        return sent?.latitude === now.latitude && sent.longitude === now.longitude;
+      })
+      .map((row) => row.post_id);
+  }
+
   return {
     availability,
 
@@ -632,6 +669,21 @@ export function createGallery(options: GalleryOptions) {
       if (row.state === "removed") return "removed";
       void runDue();
       return "removing";
+    },
+
+    withholding<T>(selectId: string, change: () => T): T {
+      const shown = () => {
+        try {
+          return postsLocating(selectId);
+        } catch {
+          return undefined;
+        }
+      };
+      const before = shown();
+      const result = change();
+      const after = new Set(shown());
+      if (before === undefined || before.some((postId) => !after.has(postId))) void runDue();
+      return result;
     },
 
     view(): GalleryView {

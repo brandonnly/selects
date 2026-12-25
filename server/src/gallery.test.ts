@@ -930,6 +930,99 @@ describe("manifest writes", () => {
     expect(manifest()?.posts[0]?.location).toBeNull();
   });
 
+  for (const framed of [true, false]) {
+    test(`take a location hidden since out before any waiting image is stored, for a post ${framed ? "with" : "without"} a framed image`, async () => {
+      const waiting = { on: false, match: (key: string) => key.startsWith("gallery/") };
+      const parts = setup({ wrapBucket: failingObjects(waiting) });
+      await connect(parts.account);
+      const id = await addFile(large);
+      const shown = await postNow(parts, id);
+      if (!framed) db.query("UPDATE gallery_posts SET frame_key = NULL").run();
+      await parts.gallery.runDue();
+      waiting.on = true;
+      await postNow(parts, await addSelect("portrait"));
+      await postNow(parts, await addSelect("square"));
+      waiting.on = false;
+      clock.advance(5 * 60 * 1000);
+      parts.captures.save(id, { edits: {}, locationHidden: true });
+      const from = fakeBucket.requests.length;
+
+      await parts.gallery.runDue();
+
+      const writes = fakeBucket.requests.slice(from).filter((r) => r.method === "PUT");
+      expect(writes.map((r) => (r.path.endsWith("/posts.json") ? "manifest" : "image"))).toEqual([
+        "manifest",
+        "image",
+        "image",
+        "manifest",
+      ]);
+      expect(manifest()?.posts).toHaveLength(3);
+      expect(manifest()?.posts.find((post) => post.id === shown.id)?.location).toBeNull();
+    });
+  }
+
+  test("are not made before the waiting images when nothing is withheld", async () => {
+    const waiting = { on: true, match: (key: string) => key.startsWith("gallery/") };
+    const parts = setup({ wrapBucket: failingObjects(waiting) });
+    await connect(parts.account);
+    await postNow(parts, await addSelect("portrait"));
+    await postNow(parts, await addSelect("square"));
+    waiting.on = false;
+    clock.advance(5 * 60 * 1000);
+    const writes = manifestWrites();
+
+    await parts.gallery.runDue();
+
+    expect(manifestWrites()).toBe(writes + 1);
+    expect(manifest()?.posts).toHaveLength(2);
+  });
+
+  test("wait for one image, not every one, when a location is hidden and a waiting post removed during a run", async () => {
+    const waiting = { on: false, match: (key: string) => key.startsWith("gallery/") };
+    let during = () => {};
+    const parts = setup({
+      wrapBucket: (bucket) => {
+        const failing = failingObjects(waiting)(bucket);
+        return {
+          ...failing,
+          putObject: async (key, ...rest) => {
+            if (key.startsWith("gallery/")) during();
+            await failing.putObject(key, ...rest);
+          },
+        };
+      },
+    });
+    await connect(parts.account);
+    const id = await addFile(large);
+    const shown = await postNow(parts, id);
+    waiting.on = true;
+    await postNow(parts, await addSelect("portrait"));
+    clock.advance(1);
+    const removed = await postNow(parts, await addSelect("square"));
+    waiting.on = false;
+    clock.advance(5 * 60 * 1000);
+    during = () => {
+      during = () => {};
+      parts.captures.save(id, { edits: {}, locationHidden: true });
+      parts.gallery.remove(removed.id);
+    };
+    const from = fakeBucket.requests.length;
+
+    await parts.gallery.runDue();
+    await parts.gallery.settled();
+
+    const writes = fakeBucket.requests.slice(from).filter((r) => r.method === "PUT");
+    expect(writes.map((r) => (r.path.endsWith("/posts.json") ? "manifest" : "image"))).toEqual([
+      "image",
+      "manifest",
+    ]);
+    expect(manifest()?.posts).toHaveLength(2);
+    expect(manifest()?.posts.find((post) => post.id === shown.id)?.location).toBeNull();
+    expect(parts.gallery.view().posts.find((post) => post.postId === removed.id)?.state).toBe("removed");
+    const images = manifest()?.posts.map((post) => keyOf(post.images.clean.url)) ?? [];
+    expect(objectKeys().filter((key) => key.startsWith("gallery/"))).toEqual(images.sort());
+  });
+
   test("write nothing to a bucket whose gallery was never used", async () => {
     const parts = setup();
     await parts.gallery.runDue();
