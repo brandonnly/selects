@@ -21,10 +21,14 @@ export function useLeafletMap(container: RefObject<HTMLElement | null>): L.Map |
   useEffect(() => {
     const element = container.current;
     if (element === null) return;
+    const moves = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const created = L.map(element, {
       center: WORLD_VIEW.center,
       zoom: WORLD_VIEW.zoom,
       worldCopyJump: true,
+      zoomAnimation: moves,
+      fadeAnimation: moves,
+      inertia: moves,
     });
     created.attributionControl.setPrefix(false);
     L.tileLayer(TILES.url, { attribution: TILES.attribution, maxZoom: TILES.maxZoom }).addTo(created);
