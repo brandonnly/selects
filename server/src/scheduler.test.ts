@@ -1,6 +1,6 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createBucket } from "./bucket";
@@ -62,7 +62,7 @@ type Setup = {
   /** Stands in for the publisher the scheduler calls, around the real one. */
   wrapPublisher?: (publisher: Publisher) => Publisher;
   random?: () => number;
-  notify?: (event: ScheduleEvent) => void;
+  notify?: (events: ScheduleEvent[]) => void;
 };
 
 /** A publisher and a scheduler against the fakes, as the app builds them. */
@@ -1082,6 +1082,150 @@ describe("downtime", () => {
   });
 });
 
+/** How many commits `act` leaves in the write-ahead log: each is a flush to disk. */
+async function commitsDuring(act: () => unknown) {
+  db.run("PRAGMA wal_autocheckpoint = 0");
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  await act();
+  const wal = readFileSync(join(dataDir, "selects.db-wal"));
+  if (wal.length === 0) return 0;
+  const frame = 24 + wal.readUInt32BE(8);
+  let commits = 0;
+  // A frame that ends a commit holds the database's size in pages; any other holds 0.
+  for (let at = 32; at < wal.length; at += frame) if (wal.readUInt32BE(at + 4) !== 0) commits++;
+  return commits;
+}
+
+describe("commits", () => {
+  const THREE = {
+    slots: [everyDay("10:00", "a", 30), everyDay("13:00", "b", 30), everyDay("18:00", "c", 30)],
+    timeZone: "UTC",
+    graceMinutes: 120,
+  };
+
+  for (const paused of [false, true]) {
+    test(`the first tick after a stop takes as many however long the stop was${paused ? ", paused" : ""}`, async () => {
+      const events: ScheduleEvent[] = [];
+      const { scheduler, restart } = await setup({ notify: (settled) => events.push(...settled) });
+      scheduler.setSchedule(THREE);
+      await scheduler.tick();
+      if (paused) scheduler.setPaused(true);
+      const after = async (days: number) => {
+        events.length = 0;
+        clock.advance(days * DAY);
+        const restarted = restart();
+        const commits = await commitsDuring(() => restarted.tick());
+        return { commits, missed: events.filter((event) => event.kind === "missed").length };
+      };
+      const short = await after(2);
+      const long = await after(20);
+      expect(short.missed).toBe(6);
+      expect(long.missed).toBe(60);
+      expect(long.commits).toBe(short.commits);
+    });
+  }
+
+  test("recording the runs of a new schedule takes as many however many slots it has", async () => {
+    const { scheduler } = await setup();
+    const save = (count: number) =>
+      commitsDuring(() =>
+        scheduler.setSchedule({
+          slots: Array.from({ length: count }, (_, i) => everyDay(`1${i}:00`, `${count}-${i}`)),
+          timeZone: "UTC",
+          graceMinutes: 120,
+        }),
+      );
+    const one = await save(1);
+    expect(await save(4)).toBe(one);
+    expect(scheduler.upcoming()).toHaveLength(4);
+  });
+
+  /** Every run a four day stop missed, with how each was told, when one of them cannot be written. */
+  async function afterStopWith(trigger: string) {
+    const told: string[] = [];
+    const { scheduler, restart } = await setup({
+      notify: (events) =>
+        told.push(
+          ...events.map(({ kind, run }) => `${run.date} ${kind}${db.inTransaction ? " too early" : ""}`),
+        ),
+    });
+    scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 0 });
+    await scheduler.tick();
+    clock.advance(4 * DAY);
+    db.run(trigger);
+    const runs = () =>
+      db
+        .query<{ run: string }, []>("SELECT date || ' ' || state AS run FROM slot_runs ORDER BY date")
+        .all()
+        .map(({ run }) => run);
+    return { scheduler: restart(), told, runs };
+  }
+  const MISSED = ["2026-11-13 missed", "2026-11-14 missed", "2026-11-15 missed", "2026-11-16 missed"];
+
+  test("a run that can never be settled keeps none of those before it from being settled and told", async () => {
+    const { scheduler, told, runs } = await afterStopWith(
+      `CREATE TRIGGER broken BEFORE UPDATE ON slot_runs WHEN NEW.date = '2026-11-15'
+       BEGIN SELECT RAISE(ABORT, 'broken'); END`,
+    );
+    for (let ticks = 0; ticks < 3; ticks++) {
+      await expect(scheduler.tick()).rejects.toThrow("broken");
+      expect(runs()).toEqual([
+        "2026-11-13 missed",
+        "2026-11-14 missed",
+        "2026-11-15 planned",
+        "2026-11-16 planned",
+        "2026-11-17 planned",
+      ]);
+      expect(told).toEqual(MISSED.slice(0, 2));
+    }
+    db.run("DROP TRIGGER broken");
+    await scheduler.tick();
+    expect(runs()).toEqual([...MISSED, "2026-11-17 planned"]);
+    expect(told).toEqual(MISSED);
+  });
+
+  test("a run that can never be recorded keeps none of those before it from being recorded", async () => {
+    const { scheduler, told, runs } = await afterStopWith(
+      `CREATE TRIGGER broken BEFORE INSERT ON slot_runs WHEN NEW.date = '2026-11-16'
+       BEGIN SELECT RAISE(ABORT, 'broken'); END`,
+    );
+    await expect(scheduler.tick()).rejects.toThrow("broken");
+    expect(runs()).toEqual(["2026-11-13 planned", "2026-11-14 planned", "2026-11-15 planned"]);
+    db.run("DROP TRIGGER broken");
+    await scheduler.tick();
+    expect(runs()).toEqual([...MISSED, "2026-11-17 planned"]);
+    expect(told).toEqual(MISSED);
+  });
+
+  test("a claim is on disk, and nothing is left open, before the publisher is called", async () => {
+    const seen: unknown[] = [];
+    const { scheduler, publisher, restart } = await setup({
+      wrapPublisher: (real) => ({
+        ...real,
+        publish: (request) => {
+          const other = new Database(join(dataDir, "selects.db"), { readonly: true });
+          const claimed = other.query("SELECT date, state FROM slot_runs WHERE state != 'missed'").all();
+          other.close();
+          seen.push({ open: db.inTransaction, claimed });
+          return real.publish(request);
+        },
+      }),
+    });
+    await addSelect("portrait");
+    scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
+    await scheduler.tick();
+    clock.advance(at("2026-11-16T12:30:00Z") - clock.now());
+    await restart().tick();
+    await publisher.settled();
+    expect(seen).toEqual([
+      {
+        open: false,
+        claimed: expect.arrayContaining([{ date: "2026-11-16", state: "posting" }]),
+      },
+    ]);
+  });
+});
+
 describe("a change while a slot posts", () => {
   /** A scheduler whose publisher runs `during` once the first post's switches were read. */
   async function withHook() {
@@ -1729,7 +1873,7 @@ describe("daylight saving", () => {
 describe("notifications", () => {
   test("each slot that came round is told to the notify seam", async () => {
     const events: ScheduleEvent[] = [];
-    const { scheduler, publisher } = await setup({ notify: (event) => events.push(event) });
+    const { scheduler, publisher } = await setup({ notify: (settled) => events.push(...settled) });
     const id = await addSelect("portrait");
     scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
     await runUntil(scheduler, publisher, "2026-11-14T13:00:00Z");
