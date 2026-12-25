@@ -48,16 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - host 1
-          - host 2
-          - cpu 1
-          - cpu 2
-          - podman
           - old-podman
           - engine 20.10 0 1
-          - engine 24 0 1
-          - engine 25 0 2
-          - engine 27 0 3
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

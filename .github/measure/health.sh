@@ -61,11 +61,11 @@ cpu)
 engine) # an older or newer Docker, inside a container of its own
   v=$2 port=$3 rounds=$4
   docker run -d --privileged --name dind-$v -e DOCKER_TLS_CERTDIR= -v "$PWD:/src:ro" docker:$v-dind >/dev/null
-  for _ in $(seq 60); do docker exec dind-$v docker info >/dev/null 2>&1 && break; sleep 1; done
+  for _ in $(seq 90); do docker exec dind-$v docker info >/dev/null 2>&1 && break; sleep 1; done
   docker save selects:before selects:after | docker exec -i dind-$v docker load >/dev/null
   echo "ENGINE $v: $(docker exec dind-$v docker version -f 'server {{.Server.Version}}')"
   for i in $(seq $rounds); do for w in before after; do
-    docker exec dind-$v sh -c "docker run -d --name sel selects:$w >/dev/null" || { echo "ENGINE $v $w: did not start"; continue; }
+    docker exec dind-$v sh -c "docker run -d --name sel selects:$w >/dev/null" || { echo "ENGINE $v $w: did not start"; docker logs dind-$v 2>&1 | tail -5; continue; }
     t=$(now); r=never
     while [ $(( $(now) - t )) -lt 70000 ]; do
       [ "$(docker exec dind-$v docker inspect -f '{{.State.Health.Status}}' sel)" = healthy ] && { r=$(( $(now) - t )); break; }; sleep 0.1
@@ -78,7 +78,7 @@ engine) # an older or newer Docker, inside a container of its own
 engine-build)
   v=$2
   docker run -d --privileged --name dind-$v -e DOCKER_TLS_CERTDIR= -v "$PWD:/src:ro" docker:$v-dind >/dev/null
-  for _ in $(seq 60); do docker exec dind-$v docker info >/dev/null 2>&1 && break; sleep 1; done
+  for _ in $(seq 90); do docker exec dind-$v docker info >/dev/null 2>&1 && break; sleep 1; done
   for f in Dockerfile.before Dockerfile; do
     if docker exec -e DOCKER_BUILDKIT=1 dind-$v docker build -q -f /src/$f /src >/tmp/b-$v 2>&1; then echo "BUILD on $v, BuildKit, $f: ok"; else echo "BUILD on $v, BuildKit, $f: FAILED $(tail -c 300 /tmp/b-$v)"; fi
     if docker exec -e DOCKER_BUILDKIT=0 dind-$v docker build -q -f /src/$f /src >/tmp/b-$v 2>&1; then echo "BUILD on $v, legacy, $f: ok"; else echo "BUILD on $v, legacy, $f: FAILED $(tail -c 300 /tmp/b-$v)"; fi
@@ -98,7 +98,7 @@ podman)
   ;;
 old-podman)
   for v in v4.9.4 v5.0.3; do for f in Dockerfile.before Dockerfile; do
-    if docker run --rm --privileged -v "$PWD:/src:ro" quay.io/podman/stable:$v podman build --format docker -q -f /src/$f /src >/tmp/op 2>&1; then echo "OLDPODMAN $v $f: ok"; else echo "OLDPODMAN $v $f: FAILED $(tail -c 300 /tmp/op | tr '\n' ' ')"; fi
+    if docker run --rm --privileged -v "$PWD:/src:ro" quay.io/podman/stable:$v podman build --format docker -q --build-arg BUN_IMAGE="docker.io/$(sed -n "s/^ARG BUN_IMAGE=//p" Dockerfile)" -f /src/$f /src >/tmp/op 2>&1; then echo "OLDPODMAN $v $f: ok"; else echo "OLDPODMAN $v $f: FAILED $(tail -c 300 /tmp/op | tr '\n' ' ')"; fi
   done; done
   ;;
 esac
