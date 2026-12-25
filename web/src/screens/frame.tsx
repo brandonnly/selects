@@ -1,6 +1,7 @@
 import type { FontOverride, FrameField, FrameSettings, Select } from "@selects/server";
-import { memo, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "@/api";
+import { PreviewPicker } from "@/components/preview-picker";
 import {
   Select as ChoiceSelect,
   SelectContent,
@@ -264,48 +265,6 @@ function Preview({ url, pending, empty }: { url: string | undefined; pending: bo
     </div>
   );
 }
-
-/**
- * Draws a button for every photo, so it skips the renders each slider step and keystroke causes. An
- * inline callback or a list filtered while rendering would undo that: pass props that stay the same.
- */
-export const PreviewPicker = memo(function PreviewPicker({
-  selects,
-  chosen,
-  onChoose,
-}: {
-  selects: Select[];
-  chosen: string | undefined;
-  onChoose: (id: string) => void;
-}) {
-  return (
-    <fieldset className="min-w-0">
-      <legend className="sr-only">Preview with</legend>
-      <div className="-mx-1 flex snap-x gap-1.5 overflow-x-auto p-1.5">
-        {selects.map((select) => (
-          <label
-            key={select.id}
-            className="relative h-16 w-14 shrink-0 cursor-pointer snap-start scroll-ml-1.5 overflow-hidden bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
-          >
-            <input
-              type="radio"
-              name="preview-select"
-              className="sr-only"
-              checked={select.id === chosen}
-              onChange={() => onChoose(select.id)}
-            />
-            <img
-              src={`/api/selects/${select.id}/thumbnail`}
-              alt={select.fileName}
-              loading="lazy"
-              className="size-full object-cover"
-            />
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-});
 
 function FontOverrideNote({ override }: { override: FontOverride | null }) {
   if (override === null) {
