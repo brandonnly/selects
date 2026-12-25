@@ -34,7 +34,8 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   publish it, and the time of that request too. An attempt that finds a container checks its
   status first: `PUBLISHED` is recorded as published (its link is looked up, best effort),
   `FINISHED` is published again (Instagram publishes a container once), and anything else is
-  dropped for a new one. Containers are polled once a minute for at most five minutes.
+  dropped for a new one. Containers are polled for at most five minutes, on the schedule in
+  [ADR 0015](0015-container-checks.md).
 - **Once publishing was asked for, a post leaves the pool only on a confirmed status.** If the
   retries end without one, the post is `unconfirmed`: its select stays out of the pool, its
   container is checked every ten minutes while the token allows, and the Posted screen asks the

@@ -23,6 +23,7 @@ import { createSettings } from "./settings";
 import { createZones } from "./zones";
 
 const TOKEN = "IGfake-publisher-token-0001";
+const SECOND = 1000;
 
 let fixtureDir: string;
 let fixtures: Record<FixtureName, string>;
@@ -247,29 +248,49 @@ describe("post now", () => {
     expect(instagram.requests.filter((r) => r.operation === "status").length).toBeGreaterThanOrEqual(5);
   });
 
-  test("checks a container about once a minute, for at most five minutes, as Meta advises", async () => {
-    const polled: number[] = [];
-    const { publisher, account } = setup({
-      wrapApi: (api) => ({
-        ...api,
-        async containerStatus(...args) {
-          polled.push(clock.now());
-          return api.containerStatus(...args);
-        },
-      }),
-    });
+  test("is published at the first check after Instagram finishes the image", async () => {
+    const { publisher, account } = setup();
     await connect(account);
-    instagram.setProcessingPolls(1000);
+    instagram.setProcessingPolls(2);
     const id = await addSelect("portrait");
+    const started = clock.now();
 
     const post = await postNow(publisher, id);
 
-    expect(post.state).toBe("retrying");
-    expect(post.error).toContain("took too long");
-    const gaps = polled.slice(1).map((at, i) => at - (polled[i] ?? at));
-    expect(gaps.every((gap) => gap === MINUTE)).toBe(true);
-    expect((polled.at(-1) ?? 0) - (polled[0] ?? 0)).toBe(5 * MINUTE);
+    expect(post.state).toBe("published");
+    expect((post.publishedAt ?? 0) - started).toBe(3 * SECOND);
+    expect(instagram.requests.filter((r) => r.operation === "status")).toHaveLength(3);
   });
+
+  test.each([
+    { answersIn: 0, checks: [0, 1, 3, 7, 15, 30, 60, 120, 180, 240, 300] },
+    { answersIn: 10, checks: [0, 11, 23, 37, 55, 80, 120, 190, 260, 300] },
+  ])(
+    "checks a container often at first, then once a minute, for five minutes, when each answer takes $answersIn s",
+    async ({ answersIn, checks }) => {
+      const checked: number[] = [];
+      const { publisher, account } = setup({
+        wrapApi: (api) => ({
+          ...api,
+          async containerStatus(...args) {
+            checked.push(clock.now());
+            clock.advance(answersIn * SECOND);
+            return api.containerStatus(...args);
+          },
+        }),
+      });
+      await connect(account);
+      instagram.setProcessingPolls(1000);
+      const id = await addSelect("portrait");
+
+      const post = await postNow(publisher, id);
+
+      expect(post.state).toBe("retrying");
+      expect(post.error).toContain("took too long");
+      expect(checked.map((at) => (at - (checked[0] ?? at)) / SECOND)).toEqual([...checks]);
+      expect(instagram.media).toHaveLength(0);
+    },
+  );
 
   test("is unavailable without a bucket, naming what is missing", async () => {
     const { publisher, account } = setup({ noBucket: true });
@@ -411,6 +432,39 @@ describe("a failed publish", () => {
 
     expect(publisher.post(first.id)?.state).toBe("published");
     expect(instagram.media).toHaveLength(1);
+  });
+
+  test("stops checking a container at Instagram's own rate limit, and never blames the photo", async () => {
+    const { publisher, account } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(1000);
+    const id = await addSelect("portrait");
+    const statusChecks = () => instagram.requests.filter((r) => r.operation === "status").length;
+    const limitAfterTwoSleeps = () => {
+      let sleeps = 0;
+      clock.sleep = async (ms) => {
+        clock.advance(ms);
+        if (++sleeps === 2) instagram.fail("status", "account-rate-limit");
+      };
+    };
+    limitAfterTwoSleeps();
+
+    let post = await postNow(publisher, id);
+    expect(statusChecks()).toBe(3);
+    expect(post).toMatchObject({ state: "retrying", nextAttemptAt: clock.now() + RETRY_DELAYS[0] });
+    while (post.state === "retrying") {
+      limitAfterTwoSleeps();
+      await after(publisher, (post.nextAttemptAt ?? 0) - clock.now());
+      post = publisher.post(post.id) ?? post;
+    }
+
+    expect(post).toMatchObject({ state: "failed", attempts: 4 });
+    expect(post.error).toContain("too many calls");
+    expect(db.query("SELECT failure_kind FROM posts WHERE id = ?").get(post.id)).toEqual({
+      failure_kind: null,
+    });
+    expect(library.pool()).toEqual([id]);
+    expect(instagram.media).toHaveLength(0);
   });
 
   test("refused by Instagram for its image fails at once with Instagram's reason, and frees the select", async () => {
@@ -784,6 +838,25 @@ describe("location privacy while publishing", () => {
     expect(fakeBucket.objects.size).toBe(0);
   });
 
+  test("a location hidden while Instagram processes the image is never published", async () => {
+    const { publisher, account, captures } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(3);
+    const id = await addSelect("portrait");
+    let sleeps = 0;
+    clock.sleep = async (ms) => {
+      clock.advance(ms);
+      if (++sleeps === 2) captures.save(id, { edits: {}, locationHidden: true });
+    };
+
+    const post = await postNow(publisher, id);
+
+    expect(post.state).toBe("published");
+    expect(instagram.media.map((media) => media.caption)).toEqual([withheldCaption]);
+    expect(instagram.containers().map((c) => c.status)).toEqual(["FINISHED", "PUBLISHED"]);
+    expect(fakeBucket.objects.size).toBe(0);
+  });
+
   test("a frame discarded after a privacy change is deleted later when deleting it fails", async () => {
     let zones: ReturnType<typeof setup>["zones"] | undefined;
     let zoned = false;
@@ -925,6 +998,36 @@ describe("a publish interrupted part way", () => {
 
     // The attempt from before the restart hears back at last, and can no longer touch the post.
     await stopStale(started.done);
+    expect(publisher.post(started.post.id)?.state).toBe("published");
+  });
+
+  test("by a stop while Instagram processes the image is published once after it", async () => {
+    const before = setup();
+    await connect(before.account);
+    const id = await addSelect("portrait");
+    const { sleep } = clock;
+    const waiting = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    clock.sleep = () => {
+      waiting.resolve();
+      return stopped.promise;
+    };
+    const started = await before.publisher.publish({ selectIds: [id], dryRun: false });
+    if (started.status !== "started") throw new Error(started.status);
+    await waiting.promise;
+    clock.sleep = sleep;
+
+    const { publisher } = setup();
+    publisher.recover();
+    await publisher.runDue();
+
+    expect(publisher.post(started.post.id)?.state).toBe("published");
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers().map((c) => c.status)).toEqual(["FINISHED", "PUBLISHED"]);
+
+    await instagram.stop();
+    stopped.resolve();
+    await started.done;
     expect(publisher.post(started.post.id)?.state).toBe("published");
   });
 
