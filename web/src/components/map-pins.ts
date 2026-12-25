@@ -30,12 +30,14 @@ function pinImageUrl(id: string): string {
 
 function loadImage(image: HTMLImageElement, url: string): () => void {
   let failures = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
   const retry = () => {
+    clearTimeout(waiting);
     if (image.isConnected && image.complete && image.naturalWidth === 0) image.src = url;
   };
   image.addEventListener("error", () => {
     const delay = RETRY_DELAYS_MS[failures++];
-    if (delay !== undefined) setTimeout(retry, delay);
+    if (delay !== undefined) waiting = setTimeout(retry, delay);
   });
   image.src = url;
   return retry;

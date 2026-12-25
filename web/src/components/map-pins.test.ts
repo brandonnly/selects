@@ -44,7 +44,7 @@ let container: FakeElement;
 let pane: FakeElement;
 let pins: Pins;
 let left: number;
-let moved: () => void;
+let heard: Record<string, () => void>;
 let opened: string[];
 const WORLD = 256 * 2 ** 4;
 
@@ -84,7 +84,7 @@ function fakeMap() {
     getPixelWorldBounds: () => bounds(0, WORLD),
     getPixelBounds: () => bounds(left, left + 400),
     on: (type: string, listener: () => void) => {
-      if (type === "moveend") moved = listener;
+      heard[type] = listener;
     },
     off: () => {},
   } as unknown as LeafletMap;
@@ -94,9 +94,13 @@ const at = (id: string, x: number) =>
   ({ id, fileName: `${id}.jpg`, latitude: 0, longitude: (x / WORLD - 0.5) * 360 }) as Located;
 const drawn = () => pane.children.map(({ title }) => title);
 const pin = (title: string) => pane.children.find((element) => element.title === title) as FakeElement;
-const panTo = (x: number) => {
+const dragTo = (x: number) => {
   left = x;
-  moved();
+  heard.move?.();
+};
+const panTo = (x: number) => {
+  dragTo(x);
+  heard.moveend?.();
 };
 
 const globals = { document: globalThis.document, window: globalThis.window };
@@ -124,6 +128,7 @@ beforeEach(async () => {
   pane = new FakeElement();
   container.append(pane);
   left = 1000;
+  heard = {};
   opened = [];
   const { createPins } = await import("./map-pins");
   pins = createPins(fakeMap(), { onOpen: ({ id }) => opened.push(id), onList: () => {} });
@@ -139,6 +144,15 @@ test("draws only what is near the view, in the Library's order, and keeps a pin'
   panTo(1000);
   expect(drawn()).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
   expect([pin("a.jpg") === a, pin("c.jpg") === c]).toEqual([true, true]);
+});
+
+test("draws again during a drag once it leaves what was drawn, not before", () => {
+  pins.update([at("a", 1450), at("b", 1650)]);
+  expect(drawn()).toEqual(["a.jpg"]);
+  dragTo(1090);
+  expect(drawn()).toEqual(["a.jpg"]);
+  dragTo(1200);
+  expect(drawn()).toEqual(["a.jpg", "b.jpg"]);
 });
 
 test("a pin that gains a neighbour keeps its element and says how many it stands for", () => {
@@ -194,6 +208,30 @@ test("a photo that keeps failing is asked for three more times, then left alone"
       return image.src !== "failed";
     });
     expect(askedAgain).toEqual([true, true, true, false]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a photo asked for when the connection returns is not asked for again by the retry before it", () => {
+  jest.useFakeTimers();
+  try {
+    pins.update([at("a", 1100)]);
+    const image = pin("a.jpg").children[0] as FakeElement;
+    image.complete = true;
+    const fail = () => {
+      image.src = "failed";
+      image.dispatchEvent(new Event("error"));
+    };
+    fail();
+    jest.advanceTimersByTime(1_000);
+    window.dispatchEvent(new Event("online"));
+    expect(image.src).not.toBe("failed");
+    fail();
+    jest.advanceTimersByTime(9_000);
+    expect(image.src).toBe("failed");
+    jest.advanceTimersByTime(1_000);
+    expect(image.src).not.toBe("failed");
   } finally {
     jest.useRealTimers();
   }
