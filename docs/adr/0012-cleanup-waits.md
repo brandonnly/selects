@@ -22,8 +22,7 @@ Once it accepts again, a wait is time the file stays public.
 
 - **The first three tries again come on the next runs, as before. Then the waits are 1, 2 and 5
   minutes, and 5 minutes for as long as the bucket refuses.** The cap is low because it is the
-  longest a wait puts off a deletion the bucket would accept; the gallery's retries, which go up to
-  an hour, keep nothing public that should not be.
+  longest a wait puts off a deletion the bucket would accept. An hour would save few more requests.
 - **A refusal about the bucket is asked about once.** No permission (`AccessDenied`, or keys the
   bucket does not know) and no answer would be the same for every key, so the keys refused that way
   share one wait. When it is over, one of them is asked about, a different one each time, and its
