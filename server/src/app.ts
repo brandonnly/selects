@@ -171,7 +171,7 @@ function createServices({
     db,
     clock,
     mode: config.instagram,
-    poolSize: () => lib.poolSize(),
+    poolSize: () => lib.pool().length,
     account: () => account.view(),
   });
   const publisher = createPublisher({

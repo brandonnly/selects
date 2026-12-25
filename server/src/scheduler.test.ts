@@ -62,7 +62,7 @@ type Setup = {
   /** Stands in for the publisher the scheduler calls, around the real one. */
   wrapPublisher?: (publisher: Publisher) => Publisher;
   random?: () => number;
-  notify?: (event: ScheduleEvent) => void;
+  notify?: (events: ScheduleEvent[]) => void;
 };
 
 /** A publisher and a scheduler against the fakes, as the app builds them. */
@@ -1106,7 +1106,7 @@ describe("commits", () => {
   for (const paused of [false, true]) {
     test(`the first tick after a stop takes as many however long the stop was${paused ? ", paused" : ""}`, async () => {
       const events: ScheduleEvent[] = [];
-      const { scheduler, restart } = await setup({ notify: (event) => events.push(event) });
+      const { scheduler, restart } = await setup({ notify: (settled) => events.push(...settled) });
       scheduler.setSchedule(THREE);
       await scheduler.tick();
       if (paused) scheduler.setPaused(true);
@@ -1144,7 +1144,10 @@ describe("commits", () => {
   async function afterStopWith(trigger: string) {
     const told: string[] = [];
     const { scheduler, restart } = await setup({
-      notify: ({ kind, run }) => told.push(`${run.date} ${kind}${db.inTransaction ? " too early" : ""}`),
+      notify: (events) =>
+        told.push(
+          ...events.map(({ kind, run }) => `${run.date} ${kind}${db.inTransaction ? " too early" : ""}`),
+        ),
     });
     scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 0 });
     await scheduler.tick();
@@ -1870,7 +1873,7 @@ describe("daylight saving", () => {
 describe("notifications", () => {
   test("each slot that came round is told to the notify seam", async () => {
     const events: ScheduleEvent[] = [];
-    const { scheduler, publisher } = await setup({ notify: (event) => events.push(event) });
+    const { scheduler, publisher } = await setup({ notify: (settled) => events.push(...settled) });
     const id = await addSelect("portrait");
     scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
     await runUntil(scheduler, publisher, "2026-11-14T13:00:00Z");

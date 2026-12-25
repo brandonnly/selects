@@ -106,7 +106,7 @@ export type SchedulerOptions = {
   /** Draws each slot's spread and random picks. Default: Math.random. */
   random?: () => number;
   /** Told about each slot that came round. Issue #10 sends notifications from here. */
-  notify?: (event: ScheduleEvent) => void;
+  notify?: (events: ScheduleEvent[]) => void;
   /** How often the timer calls `tick`. Default: `SCHEDULE_INTERVAL_MS`. */
   intervalMs?: number;
 };
@@ -541,19 +541,21 @@ export function createScheduler(options: SchedulerOptions) {
         row.slot_id,
         row.date,
       );
-  const tell = (row: RunRow, state: RunState) => {
-    const done = runRow(row.slot_id, row.date);
-    if (done !== null && state !== "planned" && state !== "posting" && state !== "skipped") {
-      notify({ kind: state, run: toRun(done) });
-    }
+  const tell = (settled: [RunRow, RunState][]) => {
+    const events = settled.flatMap(([row, state]): ScheduleEvent[] => {
+      const done = runRow(row.slot_id, row.date);
+      if (done === null || state === "planned" || state === "posting" || state === "skipped") return [];
+      return [{ kind: state, run: toRun(done) }];
+    });
+    if (events.length > 0) notify(events);
   };
   const finish = (row: RunRow, state: RunState, fields: Outcome = {}) => {
     settleRun(row, state, fields);
-    tell(row, state);
+    tell([[row, state]]);
   };
   const finishAll = (rows: RunRow[], outcome: (row: RunRow) => [RunState, Outcome]) => {
     if (inOneCommit(rows, (row) => settleRun(row, ...outcome(row)))) {
-      for (const row of rows) tell(row, outcome(row)[0]);
+      tell(rows.map((row) => [row, outcome(row)[0]]));
     } else {
       for (const row of rows) finish(row, ...outcome(row));
     }
