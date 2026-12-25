@@ -134,7 +134,12 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
     const rows = db
       .query<EditRow & { select_id: string }, []>("SELECT select_id, field, value FROM capture_edits")
       .all();
-    const bySelect = Map.groupBy(rows, (row) => row.select_id);
+    const bySelect = new Map<string, EditRow[]>();
+    for (const row of rows) {
+      const its = bySelect.get(row.select_id);
+      if (its === undefined) bySelect.set(row.select_id, [row]);
+      else its.push(row);
+    }
     return new Map([...bySelect].map(([id, its]) => [id, toEdits(its)]));
   };
   const isHidden = (id: string) =>
