@@ -921,7 +921,8 @@ export function createScheduler(options: SchedulerOptions) {
 
     /** What would stop a real post now: no account, no bucket. Said in dry run too. */
     problems(): string[] {
-      const any = queueIds().find(inPool) ?? library.poolHead();
+      // Any select will do: what is said here is the same for all of them.
+      const any = library.poolHead();
       if (any === undefined) return [];
       const preview = publisher.preview([any]);
       if (preview === undefined) return [];

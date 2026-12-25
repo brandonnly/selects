@@ -254,6 +254,24 @@ describe("the schedule", () => {
   });
 });
 
+test("the schedule is read in as many statements however many selects the pool holds", async () => {
+  const query = spyOn(db, "query");
+  const read = async () => {
+    query.mockClear();
+    const { body } = await request("/api/schedule");
+    return { statements: query.mock.calls.length, poolSize: body.poolSize };
+  };
+  await addSelect("portrait");
+  await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 120 });
+  const small = await read();
+  await addSelect("landscape");
+  await addSelect("square");
+  const marked = await addSelect("noExif");
+  db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(marked);
+
+  expect(await read()).toEqual({ statements: small.statements, poolSize: 3 });
+});
+
 describe("the queue", () => {
   test("is set in order, holds only selects in the pool, and lists the rest of the pool", async () => {
     const a = await addSelect("portrait");
