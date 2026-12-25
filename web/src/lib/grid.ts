@@ -16,18 +16,20 @@ export function viewFrom({
   gridTemplateColumns,
   rowGap,
   boxes,
+  known,
   top,
   viewport,
 }: {
   gridTemplateColumns: string;
   rowGap: string;
-  boxes: Box[];
+  boxes: () => Box[];
+  known?: GridView;
   top: number;
   viewport: number;
 }): GridView | "all" {
   // A tile placed past the last column makes an empty one, 0px wide.
   const columns = gridTemplateColumns.split(" ").filter((width) => Number.parseFloat(width) > 0).length;
-  const tileHeight = tallest(boxes);
+  const tileHeight = known?.columns === columns ? known.tileHeight : tallest(boxes());
   if (columns === 0 || !(tileHeight > 0)) return "all";
   const rowHeight = tileHeight + (Number.parseFloat(rowGap) || 0);
   const view = {

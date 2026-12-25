@@ -9,9 +9,9 @@ export function followGrid(list: HTMLElement, show: (view: GridView | "all") => 
   let printing = false;
   let following = true;
 
-  const look = () => {
+  const look = (known?: GridView) => {
     if (!following) return false;
-    const next = printing ? "all" : measure(list);
+    const next = printing ? "all" : measure(list, known);
     if (next === undefined || isSame(shown, next)) return false;
     shown = next;
     show(next);
@@ -19,6 +19,9 @@ export function followGrid(list: HTMLElement, show: (view: GridView | "all") => 
   };
   const settle = () => {
     if (look()) look();
+  };
+  const scroll = () => {
+    look(typeof shown === "object" ? shown : undefined);
   };
   const print = ({ type }: Event) => {
     printing = type === "beforeprint";
@@ -29,27 +32,28 @@ export function followGrid(list: HTMLElement, show: (view: GridView | "all") => 
   const sizes = new ResizeObserver(settle);
   sizes.observe(list);
   sizes.observe(document.body);
-  window.addEventListener("scroll", settle, { passive: true });
+  window.addEventListener("scroll", scroll, { passive: true });
   window.addEventListener("resize", settle);
   window.addEventListener("beforeprint", print);
   window.addEventListener("afterprint", print);
   return () => {
     following = false;
     sizes.disconnect();
-    window.removeEventListener("scroll", settle);
+    window.removeEventListener("scroll", scroll);
     window.removeEventListener("resize", settle);
     window.removeEventListener("beforeprint", print);
     window.removeEventListener("afterprint", print);
   };
 }
 
-function measure(list: HTMLElement) {
+function measure(list: HTMLElement, known?: GridView) {
   if (list.getClientRects().length === 0) return undefined;
   const { gridTemplateColumns, rowGap } = getComputedStyle(list);
   return viewFrom({
     gridTemplateColumns,
     rowGap,
-    boxes: Array.from(list.children, (item) => item.getBoundingClientRect()),
+    boxes: () => Array.from(list.children, (item) => item.getBoundingClientRect()),
+    known,
     top: list.getBoundingClientRect().top,
     viewport: window.innerHeight,
   });

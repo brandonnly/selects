@@ -13,6 +13,7 @@ let above: number;
 let tabHidden: boolean;
 let shown: GridView | "all" | undefined;
 let looks: number;
+let tilesMeasured: number;
 let resized: (() => void)[];
 let stop: () => void;
 
@@ -111,6 +112,7 @@ beforeEach(() => {
   tabHidden = false;
   shown = undefined;
   looks = 0;
+  tilesMeasured = 0;
   resized = [];
 });
 
@@ -174,12 +176,20 @@ test("follows what is above it as that grows and goes", async () => {
   }
 });
 
-test("looks once when a scroll changes nothing, and again only when it did", async () => {
+test("a scroll looks once and measures no tile, as it cannot change their height", async () => {
+  await start();
+  [looks, tilesMeasured] = [0, 0];
+  scrollTo(5_000);
+  expect([looks, tilesMeasured]).toEqual([1, 0]);
+  expect(missingFromScreen()).toEqual([]);
+});
+
+test("a change of size is looked at again only when it changed something", async () => {
   await start();
   looks = 0;
-  scrollTo(1);
+  send("resize");
   expect(looks).toBe(1);
-  scrollTo(5_000);
+  rotate(LANDSCAPE);
   expect(looks).toBe(3);
 });
 

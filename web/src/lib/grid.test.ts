@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { DRAW_ALL_UP_TO, drawnItems, viewFrom } from "./grid";
 
+const near = [
+  { top: 300, height: 144.15625 },
+  { top: 300, height: 144.171875 },
+];
 const page = {
   gridTemplateColumns: "115.328px 115.328px 115.344px",
   rowGap: "4px",
-  boxes: [
-    { top: 300, height: 144.15625 },
-    { top: 300, height: 144.171875 },
-  ],
+  boxes: () => near,
   top: 300,
   viewport: 844,
 };
@@ -24,12 +25,18 @@ describe("viewFrom", () => {
 
   test("leaves out a tile so far away that its height is rounded, unless there is no other", () => {
     const far = { top: 270_000, height: 144.1875 };
-    expect(viewFrom({ ...page, boxes: [...page.boxes, far] })).toMatchObject({ tileHeight: 144.171875 });
-    expect(viewFrom({ ...page, boxes: [far] })).toMatchObject({ tileHeight: 144.1875 });
+    expect(viewFrom({ ...page, boxes: () => [...near, far] })).toMatchObject({ tileHeight: 144.171875 });
+    expect(viewFrom({ ...page, boxes: () => [far] })).toMatchObject({ tileHeight: 144.1875 });
+  });
+
+  test("keeps a height it knows while the columns are the same, and measures again when they are not", () => {
+    const known = { columns: 3, tileHeight: 150, firstRow: 0, endRow: 1 };
+    expect(viewFrom({ ...page, known })).toMatchObject({ tileHeight: 150 });
+    expect(viewFrom({ ...page, known: { ...known, columns: 4 } })).toMatchObject({ tileHeight: 144.171875 });
   });
 
   test("reaches past the screen on both sides, and has no rows while the grid is far below it", () => {
-    const boxes = [{ top: 0, height: 100 }];
+    const boxes = () => [{ top: 0, height: 100 }];
     const view = { ...page, rowGap: "normal", boxes, viewport: 800 };
     expect(viewFrom({ ...view, top: -50_000 })).toMatchObject({ firstRow: 487, endRow: 521 });
     expect(viewFrom({ ...view, top: 50_000 })).toMatchObject({ firstRow: 0, endRow: 0 });
@@ -38,9 +45,9 @@ describe("viewFrom", () => {
   test.each([
     ["no columns", { gridTemplateColumns: "none" }],
     ["columns without a width", { gridTemplateColumns: "0px 0px 0px" }],
-    ["no tiles", { boxes: [] }],
-    ["tiles without a height", { boxes: [{ top: 0, height: 0 }] }],
-    ["a height that is not a number", { boxes: [{ top: 0, height: Number.NaN }] }],
+    ["no tiles", { boxes: () => [] }],
+    ["tiles without a height", { boxes: () => [{ top: 0, height: 0 }] }],
+    ["a height that is not a number", { boxes: () => [{ top: 0, height: Number.NaN }] }],
     ["a place that is not a number", { top: Number.NaN }],
     ["a screen that is not a number", { viewport: Number.NaN }],
   ])("draws everything when it measures %s", (_, wrong) => {
