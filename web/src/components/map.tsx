@@ -1,8 +1,15 @@
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import leafletStyles from "leaflet/dist/leaflet.css?inline";
 import { type RefObject, useEffect, useState } from "react";
 import { TILES, WORLD_VIEW } from "@/lib/map";
 import { cn } from "@/lib/utils";
+
+// Leaflet's styles travel inside this file's code, so a map never loads without them. As a file of
+// their own they could fail alone, and Vite never asks again for a stylesheet that failed. They go
+// after the app's stylesheet, where the build would link them.
+const styles = document.createElement("style");
+styles.textContent = leafletStyles;
+document.head.append(styles);
 
 /**
  * A Leaflet map in `container`, showing OpenStreetMap tiles that the browser fetches from the

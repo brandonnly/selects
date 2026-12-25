@@ -11,27 +11,16 @@ const SPACE =
 let latest = attempt();
 
 function attempt() {
-  return lazy<ComponentType<MapProps & { onRetry: () => void }>>(() =>
-    import("./library-map").then(
-      (module) => ({ default: module.LibraryMap }),
-      () => {
-        dropFailedStyles();
-        // A lazy component keeps its first answer, so trying again takes a new one.
-        latest = attempt();
-        return { default: MapFailed };
-      },
-    ),
-  );
-}
-
-/**
- * Vite takes a stylesheet's link on the page to mean it loaded, even when it failed. Left there,
- * the next attempt would draw the map without Leaflet's styles.
- */
-function dropFailedStyles() {
-  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
-    if (link.sheet === null) link.remove();
-  }
+  return lazy<ComponentType<MapProps & { onRetry: () => void }>>(async () => {
+    try {
+      const { LibraryMap } = await import("./library-map");
+      return { default: LibraryMap };
+    } catch {
+      // A lazy component keeps its first answer, so trying again takes a new one.
+      latest = attempt();
+      return { default: MapFailed };
+    }
+  });
 }
 
 function MapFailed({ onRetry }: { onRetry: () => void }) {

@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { join } from "node:path";
-import type { ReactElement } from "react";
 import { renderToReadableStream, renderToString } from "react-dom/server";
+import { LazyLibraryMap } from "./lazy-library-map";
 
 const src = join(import.meta.dir, "..");
 
@@ -36,38 +36,23 @@ test("Leaflet arrives with the map and not with the Library", async () => {
 });
 
 describe("LazyLibraryMap", () => {
-  const page = globalThis.document;
-  afterAll(() => {
-    globalThis.document = page;
-    mock.restore();
-  });
-
-  const props = { selects: [], zones: [], onOpen: () => {} };
-  const settled = async (element: ReactElement) => {
-    const stream = await renderToReadableStream(element);
+  const map = <LazyLibraryMap selects={[]} zones={[]} onOpen={() => {}} />;
+  const settled = async () => {
+    const stream = await renderToReadableStream(map);
     await stream.allReady;
     return new Response(stream).text();
   };
 
   test("says it is loading, then why there is no map, and loads it on the next attempt", async () => {
-    const removed: string[] = [];
-    const link = (name: string, sheet: object | null) => ({ sheet, remove: () => removed.push(name) });
-    globalThis.document = {
-      querySelectorAll: () => [link("app", {}), link("map", null)],
-    } as unknown as Document;
     mock.module("./library-map", () => {
       throw new Error("Failed to fetch dynamically imported module");
     });
-    const { LazyLibraryMap } = await import("./lazy-library-map");
-
-    expect(renderToString(<LazyLibraryMap {...props} />)).toContain("Loading…");
-    const failed = await settled(<LazyLibraryMap {...props} />);
+    expect(renderToString(map)).toContain("Loading…");
+    const failed = await settled();
     expect(failed).toContain("load the map.");
     expect(failed).toContain("Try again");
-    // Only the stylesheet that failed goes, so the next attempt asks for it again.
-    expect(removed).toEqual(["map"]);
 
     mock.module("./library-map", () => ({ LibraryMap: StandInMap }));
-    expect(await settled(<LazyLibraryMap {...props} />)).toContain("The map");
+    expect(await settled()).toContain("The map");
   });
 });
