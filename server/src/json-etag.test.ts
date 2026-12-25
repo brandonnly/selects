@@ -117,8 +117,8 @@ describe("in the app", () => {
         () => send(app, "PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: false }),
       ],
       [
-        "/api/selects",
-        () => send(app, "PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true }),
+        `/api/selects/${id}/capture`,
+        () => send(app, "PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: true }),
       ],
       [
         "/api/selects",
