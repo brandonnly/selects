@@ -7,7 +7,8 @@ import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type Listed, withUpload } from "@/lib/library";
+import { isBehind, type Listed, withUpload } from "@/lib/library";
+import { pollWhileVisible } from "@/lib/polling";
 import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -22,6 +23,7 @@ type UploadItem = {
 
 /** Uploads run this many at a time. */
 const PARALLEL_UPLOADS = 2;
+const INBOX_POLL_MS = 10_000;
 
 let nextUploadKey = 0;
 
@@ -39,12 +41,14 @@ export function LibraryScreen() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [runBatch] = useState(() => createBatches(PARALLEL_UPLOADS));
   const refreshTurn = useRef(0);
+  const refreshing = useRef<number>(undefined);
   /** What uploads answered since the newest refresh began, which its answer may not have. */
   const answered = useRef<UploadResponse[]>([]);
 
   const refresh = useCallback(async () => {
     // Only the newest answer is shown: an older one arriving late would drop what was added since.
     const turn = ++refreshTurn.current;
+    refreshing.current = turn;
     answered.current = [];
     try {
       const [library, rejected, privacyZones] = await Promise.all([
@@ -64,6 +68,8 @@ export function LibraryScreen() {
       setLoadError(library.error !== null || rejected.error !== null || privacyZones.error !== null);
     } catch {
       if (turn === refreshTurn.current) setLoadError(true);
+    } finally {
+      if (refreshing.current === turn) refreshing.current = undefined;
     }
   }, []);
 
@@ -76,6 +82,19 @@ export function LibraryScreen() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refresh]);
+
+  const shown = useRef<Listed>({ selects, rejections });
+  shown.current = { selects, rejections };
+  useEffect(
+    () =>
+      pollWhileVisible(async () => {
+        const answer = await api.library.newest.get().catch(() => undefined);
+        // Another refresh would take the place of one under way, which on a slow connection never ends.
+        if (refreshing.current !== undefined) return;
+        if (answer?.data && isBehind(shown.current, answer.data)) void refresh();
+      }, INBOX_POLL_MS),
+    [refresh],
+  );
 
   const update = (key: number, change: Partial<UploadItem>) =>
     setUploads((items) => items.map((item) => (item.key === key ? { ...item, ...change } : item)));

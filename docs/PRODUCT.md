@@ -23,7 +23,8 @@ single-tenant: there are no users, roles or second accounts. Everything personal
 
 ### Ingest
 
-- Two routes: web upload, and an inbox folder scanned every few minutes.
+- Two routes: web upload, and an inbox folder looked at every few seconds
+  ([ADR 0014](adr/0014-inbox-looks.md)).
 - JPEG, PNG and TIFF are accepted. Everything else is rejected.
 - Uploads take several files at once with per-file progress, up to 200 MB each by default.
 - The inbox is emptied as it is processed: an ingested file moves into the app's storage, and a
