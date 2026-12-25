@@ -267,14 +267,32 @@ describe("a change to what may be shown", () => {
     expect(bucket.requests).toEqual([]);
   });
 
-  test("asks nothing of the bucket when the location stays as it was", async () => {
+  test("starts no run when nothing shown is withheld, so another location shown again still waits", async () => {
     const id = await shown();
+    await save(id, {}, true);
+    await send("POST", "/api/zones", { ...HERE, radiusMetres: 500 });
+    await app.gallery.settled();
+    await send("DELETE", `/api/zones/${(await request("/api/zones")).body[0].id}`);
+    await save(id, { camera: "Edited Camera" }, true);
+    await save(id, {}, false);
+    bucket.requests.length = 0;
 
     await save(id, { camera: "Edited Camera" });
     await send("POST", "/api/zones", { ...FAR, radiusMetres: 500 });
+    await send("DELETE", `/api/selects/${await added("square")}`);
     await app.gallery.settled();
 
     expect(bucket.requests).toEqual([]);
+    expect(listed()[0].location).toBeNull();
+  });
+
+  test("withholds a post sent with a location edited out of a zone added where its photo was taken", async () => {
+    await shown({ coordinates: ELSEWHERE });
+
+    await send("POST", "/api/zones", { ...HERE, radiusMetres: 500 });
+    await app.gallery.settled();
+
+    expect(listed()[0].location).toBeNull();
   });
 
   test("is answered before the run it starts reads the gallery", async () => {

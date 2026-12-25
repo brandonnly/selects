@@ -50,11 +50,7 @@ export function captureRoutes({
   zones: Zones;
   gallery: Gallery;
 }) {
-  const addZone = (zone: Zone) => {
-    const added = zones.add(zone);
-    void gallery.runDue();
-    return added;
-  };
+  const addZone = (zone: Zone) => gallery.withholding(undefined, () => zones.add(zone));
   return new Elysia()
     .get(
       "/api/selects/:id/capture",

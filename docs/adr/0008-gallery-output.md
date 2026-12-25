@@ -35,7 +35,8 @@ so a coordinate or file name in it is published for good.
   next run. Its writes run on a timer of their own (every 30 seconds) and are retried apart
   from the post: after 1, 5 and 15 minutes, then hourly for as long as they fail. A manifest
   that should hold something new (a privacy change, a removal) waits behind no such wait: it is
-  tried at once, before any image waiting to be written, and again on the timer's next run. The
+  tried at once, before any image waiting to be written. A withdrawal that fails is tried again on
+  the timer's next run, then after the same waits, which only another withdrawal cuts short. The
   Posted screen shows each post's gallery state and why a write is being retried.
 - **Privacy wins after the fact.** An entry's coordinates are listed only while the select is
   still in the library, `published(id)` still gives it the same coordinates it was sent with,
@@ -44,9 +45,10 @@ so a coordinate or file name in it is published for good.
   the caption and alt text stored for that case. Text cut from a caption could leave
   coordinates in a form no rule foresaw, so none is cut: a caption or alt text written by hand
   for the select is listed as empty. Other capture data stays as it was posted. A save that
-  withholds a location starts a run at once, and never waits for it or fails with it. A save that
-  only shows one again is left to the timer, so a slip is not published at once. Neither reaches
-  the manifest while Selects is stopped, or running in the other mode.
+  withholds a location the gallery shows starts a run at once, and never waits for it or fails with
+  it. No other save starts one, so a location shown again waits for the timer; any run before then
+  lists it too, since the manifest is written whole. Neither reaches the manifest while Selects is
+  stopped, or running in the other mode.
 - **The switch.** Off by default, and available only with a public base URL, which the URLs in
   the manifest are built on; a presigned link is never listed. Turning it off stops new posts
   writing to the gallery; a post published while it was on is still taken in. Posts already there stay until removed, and their entries keep

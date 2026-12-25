@@ -35,8 +35,8 @@ const MANIFEST_HEADERS: ObjectHeaders = {
 /** The wait before each retry of a failed write: then once an hour, for as long as it fails. */
 const RETRY_DELAYS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE] as const;
 
-/** The wait after a manifest that withholds something first fails: the timer's next run tries it again. */
-const WITHHOLD_RETRY = 1000;
+/** A withdrawal that fails is tried once more on the timer's next run, then waits as any other. */
+const WITHDRAWAL_DELAYS = [1000, ...RETRY_DELAYS] as const;
 
 /** Decimal places kept in a published coordinate: about 11 m, as the frame prints a decimal one. */
 const COORDINATE_PLACES = 4;
@@ -165,9 +165,8 @@ export function createGallery(options: GalleryOptions) {
     nextAt: 0,
     /** The manifest whose write failed. Another one is tried at once: the wait is for this one. */
     failedHash: undefined as string | undefined,
-    /** Counts given-up manifest writes that landed late, each of which may have replaced a newer one. */
-    lateWrites: 0,
-    located: new Set<string>(),
+    /** Something may have to leave the stored manifest: it is written before any waiting image. */
+    withdraw: true,
   };
 
   const rowOf = (postId: string) =>
@@ -231,12 +230,13 @@ export function createGallery(options: GalleryOptions) {
   function runDue(): Promise<void> {
     if (waiting) return tail;
     waiting = true;
+    const askedAt = clock.now();
     tail = tail
       // A run opens with reads that block: the save that asked for it answers first.
       .then(() => Bun.sleep(0))
       .then(() => {
         waiting = false;
-        return runDueNow();
+        return runDueNow(askedAt);
       })
       .catch((error) => console.error(`Gallery output failed (${errorKind(error)}).`));
     return tail;
@@ -295,7 +295,12 @@ export function createGallery(options: GalleryOptions) {
     }
   }
 
-  async function runDueNow(): Promise<void> {
+  function withdraw(): void {
+    Object.assign(manifest, { withdraw: true, failures: 0, nextAt: 0 });
+    void runDue();
+  }
+
+  async function runDueNow(askedAt: number): Promise<void> {
     if (bucket === undefined) return;
     adoptPending();
     const due = db
@@ -305,11 +310,11 @@ export function createGallery(options: GalleryOptions) {
       )
       .all(mode, clock.now());
     for (const { post_id } of due) {
-      await writeManifest(bucket, { onlyToWithhold: true });
+      while (manifest.withdraw && manifest.nextAt <= askedAt) await writeManifest(bucket, askedAt);
       const row = rowOf(post_id);
       if (row?.state === "writing") await writeImage(bucket, row);
     }
-    await writeManifest(bucket);
+    await writeManifest(bucket, askedAt);
   }
 
   async function writeImage(bucket: Bucket, row: Row): Promise<void> {
@@ -439,7 +444,12 @@ export function createGallery(options: GalleryOptions) {
     };
   }
 
-  async function writeManifest(bucket: Bucket, { onlyToWithhold = false } = {}): Promise<void> {
+  /** Waits are judged from when the run was asked for: one that fails is left to a run asked for later. */
+  async function writeManifest(bucket: Bucket, askedAt: number): Promise<void> {
+    if (manifest.withdraw && manifest.nextAt > askedAt) return;
+    // Taken down before the manifest is built, so a withdrawal asked for meanwhile is not lost.
+    const withdrawing = manifest.withdraw;
+    manifest.withdraw = false;
     const any = db
       .query<{ n: number }, [InstagramMode]>("SELECT COUNT(*) AS n FROM gallery_posts WHERE mode = ?")
       .get(mode);
@@ -473,48 +483,37 @@ export function createGallery(options: GalleryOptions) {
       .map((row) => ({ postId: row.post_id, key: row.frame_key }));
     const { body, hash } = build(base);
     if (hash !== manifest.hash) {
-      const located = new Set(
-        (JSON.parse(body) as Manifest).posts.filter((post) => post.location !== null).map((post) => post.id),
-      );
-      const withholds =
-        removing.length + framesWithheld.length > 0 || [...manifest.located].some((id) => !located.has(id));
-      if (onlyToWithhold && !withholds) return;
-      // A privacy change or a removal never waits behind the backoff of an earlier manifest.
-      if (hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
-      if (manifest.nextAt > clock.now()) return;
-      const lateBefore = manifest.lateWrites;
+      if (!withdrawing && hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
+      if (manifest.nextAt > askedAt) return;
       try {
         await bucket.putObject(MANIFEST_KEY, new TextEncoder().encode(body), MANIFEST_HEADERS, async () => {
           // A write given up on that landed anyway, maybe over a newer one. The manifest is
           // shared, so it is never deleted: it is written again at once.
-          manifest.lateWrites++;
-          Object.assign(manifest, { hash: undefined, nextAt: 0, located });
-          void runDue();
+          manifest.hash = undefined;
+          withdraw();
         });
         // A late write that landed while this one was on its way may have landed after it: then
         // what is stored is not known to be this body, and it is written again.
         Object.assign(manifest, {
-          hash: manifest.lateWrites === lateBefore ? hash : undefined,
+          hash: manifest.withdraw ? undefined : hash,
           error: null,
           failures: 0,
           nextAt: 0,
           failedHash: undefined,
-          located,
         });
-        if (manifest.lateWrites !== lateBefore) void runDue();
       } catch (error) {
-        const soon = withholds && hash !== manifest.failedHash;
-        const delay = soon
-          ? WITHHOLD_RETRY
-          : (RETRY_DELAYS[Math.min(manifest.failures, RETRY_DELAYS.length - 1)] ?? MINUTE);
-        Object.assign(manifest, {
-          error: describe(error),
-          failures: soon ? 0 : manifest.failures + 1,
-          nextAt: clock.now() + delay,
-          failedHash: hash,
-        });
+        const now = clock.now();
+        const delays = withdrawing ? WITHDRAWAL_DELAYS : RETRY_DELAYS;
+        const delay = delays[Math.min(manifest.failures, delays.length - 1)] ?? MINUTE;
+        Object.assign(manifest, { error: describe(error), failedHash: hash });
+        // A withdrawal asked for meanwhile waits for nothing.
+        if (!manifest.withdraw) {
+          manifest.failures++;
+          Object.assign(manifest, { withdraw: withdrawing, nextAt: now + delay });
+        }
+        const wait = manifest.nextAt - now;
         console.error(
-          `Gallery: the manifest could not be written; trying again ${soon ? "on the next run" : `in ${delay / MINUTE} minutes`} (${manifest.error})`,
+          `Gallery: the manifest could not be written; trying again ${wait < MINUTE ? "on the next run" : `in ${wait / MINUTE} minutes`} (${manifest.error})`,
         );
         return;
       }
@@ -587,22 +586,25 @@ export function createGallery(options: GalleryOptions) {
     }
   }
 
-  function postsLocating(selectId: string): string[] {
-    const now = captures.published(selectId);
-    if (now === undefined || now.latitude === null || now.longitude === null) return [];
-    return db
-      .query<{ post_id: string; capture: string }, [InstagramMode, string]>(
-        `SELECT g.post_id, p.capture FROM gallery_posts g
-           JOIN posts p ON p.id = g.post_id JOIN post_selects s ON s.post_id = g.post_id
-          WHERE g.mode = ? AND g.state = 'written' AND s.select_id = ?`,
-      )
-      .all(mode, selectId)
-      .filter(({ capture }) => {
-        const sent = snapshotOf(capture);
-        return sent?.latitude === now.latitude && sent.longitude === now.longitude;
-      })
-      .map((row) => row.post_id);
+  type Shown = { capture: string; select_id: string };
+
+  function showsLocation({ capture, select_id }: Shown): boolean {
+    const sent = snapshotOf(capture);
+    if (sent === undefined || sent.latitude === null) return false;
+    const now = captures.published(select_id);
+    return now?.latitude === sent.latitude && now.longitude === sent.longitude;
   }
+
+  /** The gallery's posts that show a location now: one select's, or every one. */
+  const showingLocation = (selectId: string | undefined) =>
+    db
+      .query<Shown, [InstagramMode, string | null]>(
+        `SELECT p.capture, s.select_id FROM gallery_posts g
+           JOIN posts p ON p.id = g.post_id JOIN post_selects s ON s.post_id = g.post_id AND s.position = 0
+          WHERE g.mode = ?1 AND g.state = 'written' AND s.select_id = COALESCE(?2, s.select_id)`,
+      )
+      .all(mode, selectId ?? null)
+      .filter(showsLocation);
 
   return {
     availability,
@@ -667,22 +669,18 @@ export function createGallery(options: GalleryOptions) {
         "UPDATE gallery_posts SET state = 'removing', error = NULL WHERE post_id = ? AND state IN ('writing', 'written')",
       ).run(postId);
       if (row.state === "removed") return "removed";
-      void runDue();
+      withdraw();
       return "removing";
     },
 
-    withholding<T>(selectId: string, change: () => T): T {
-      const shown = () => {
-        try {
-          return postsLocating(selectId);
-        } catch {
-          return undefined;
-        }
-      };
-      const before = shown();
+    /** Makes a change to one select, or to any, and starts a run only if it withholds a location shown. */
+    withholding<T>(selectId: string | undefined, change: () => T): T {
+      let before: Shown[] | undefined;
+      try {
+        before = showingLocation(selectId);
+      } catch {}
       const result = change();
-      const after = new Set(shown());
-      if (before === undefined || before.some((postId) => !after.has(postId))) void runDue();
+      if (before === undefined || !before.every(showsLocation)) withdraw();
       return result;
     },
 
