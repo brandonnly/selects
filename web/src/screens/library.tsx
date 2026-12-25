@@ -8,7 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type Listed, withUpload } from "@/lib/library";
-import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
+import {
+  ACCEPTED_FILES,
+  type AskKnown,
+  createBatches,
+  type UploadResponse,
+  uploadFile,
+  uploadUnlessKnown,
+} from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
@@ -87,13 +94,23 @@ export function LibraryScreen() {
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
     const markPosted = alreadyPosted;
+    const listed = selects ?? [];
+    const ask: AskKnown = async (sha256, signal) =>
+      (await api.uploads.known.post({ sha256, alreadyPosted: markPosted }, { fetch: { signal } })).data;
     await runBatch(
       batch,
       async ({ file, key }) => {
         update(key, { state: "uploading" });
-        const result = await uploadFile(file, {
-          alreadyPosted: markPosted,
-          onProgress: (progress) => update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+        const result = await uploadUnlessKnown(file, {
+          listed,
+          ask,
+          send: (signal) =>
+            uploadFile(file, {
+              alreadyPosted: markPosted,
+              onProgress: (progress) =>
+                update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+              signal,
+            }),
         });
         update(key, { state: "done", progress: 1, result });
         answered.current.push(result);
