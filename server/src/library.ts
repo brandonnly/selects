@@ -20,6 +20,7 @@ import {
   inspectPhoto,
   MIME_TYPES,
   type Photo,
+  sha256,
   writeThumbnail,
 } from "./photo";
 
@@ -360,6 +361,37 @@ export function createLibrary({
 
   let scanning: Promise<ScanResult> | undefined;
 
+  /**
+   * What an upload whose answer was lost had already done, when the same file under the same name
+   * arrives again: the select it added, or the re-export it held.
+   */
+  async function doneBefore(
+    path: string,
+    fileName: string,
+    since: number,
+    result: IngestResult,
+  ): Promise<UploadResult | undefined> {
+    if (result.status === "duplicate" && result.match.selectId !== null) {
+      const found = selectRow(result.match.selectId);
+      if (found === null || found.source !== "upload" || found.file_name !== fileName) return undefined;
+      return Date.parse(found.added_at) >= since ? { status: "added", select: toSelect(found) } : undefined;
+    }
+    if (result.status === "reexport") {
+      const held = db
+        .query<RejectionRow, [string, string]>(
+          `SELECT * FROM rejections WHERE source = 'upload' AND reason = 'reexport'
+             AND file_name = ? AND rejected_at >= ?`,
+        )
+        .all(fileName, new Date(since).toISOString());
+      for (const row of held) {
+        if (row.stored_path !== null && (await sameBytes(path, row.stored_path))) {
+          return { status: "reexport", rejection: toRejection(row) };
+        }
+      }
+    }
+    return undefined;
+  }
+
   return {
     ingest,
 
@@ -385,9 +417,13 @@ export function createLibrary({
      */
     async addUpload(
       path: string,
-      options: { fileName: string; alreadyPosted: boolean },
+      { resentSince, ...options }: { fileName: string; alreadyPosted: boolean; resentSince?: number },
     ): Promise<UploadResult> {
       const result = await ingest(path, { ...options, source: "upload" });
+      if (resentSince !== undefined) {
+        const done = await doneBefore(path, options.fileName, resentSince, result);
+        if (done !== undefined) return done;
+      }
       switch (result.status) {
         case "added":
           return result;
@@ -616,6 +652,11 @@ function sameFile(then: Stats, now: Stats | undefined): boolean {
     now.mtimeMs === then.mtimeMs &&
     now.ctimeMs === then.ctimeMs
   );
+}
+
+async function sameBytes(a: string, b: string): Promise<boolean> {
+  if (!existsSync(b) || statSync(a).size !== statSync(b).size) return false;
+  return (await sha256(a)) === (await sha256(b));
 }
 
 /** What went wrong, without the message: a filesystem error's message carries the photo's path. */

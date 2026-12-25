@@ -386,6 +386,10 @@ function createRoutes(
             message: `Send the file as ${UPLOAD_TYPE}.`,
           });
         }
+        const resentSince =
+          query.resentAfter === undefined
+            ? undefined
+            : Math.max(0, Date.now() - query.resentAfter - RESEND_ARRIVAL_MS);
         const received = await receiveUpload(request, uploadDir, maxUploadBytes);
         if (received.status === "too-large") {
           return status(413, {
@@ -400,6 +404,7 @@ function createRoutes(
           const result = await lib.addUpload(received.path, {
             fileName: lastPathPart(query.name),
             alreadyPosted: query.alreadyPosted === true,
+            resentSince,
           });
           switch (result.status) {
             case "added":
@@ -421,6 +426,7 @@ function createRoutes(
         query: t.Object({
           name: t.String({ minLength: 1, maxLength: 255 }),
           alreadyPosted: t.Optional(t.BooleanString()),
+          resentAfter: t.Optional(t.Numeric({ minimum: 0 })),
         }),
       },
     )
@@ -436,6 +442,8 @@ function createRoutes(
 }
 
 const UPLOAD_TYPE = "application/octet-stream";
+/** The longest a resent upload is taken to have been on its way before it arrived here. */
+const RESEND_ARRIVAL_MS = 30_000;
 
 /**
  * The files of `brand/favicon`, which the build copies to the UI's root: the only files served

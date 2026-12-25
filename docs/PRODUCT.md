@@ -26,6 +26,7 @@ single-tenant: there are no users, roles or second accounts. Everything personal
 - Two routes: web upload, and an inbox folder scanned every few minutes.
 - JPEG, PNG and TIFF are accepted. Everything else is rejected.
 - Uploads take several files at once with per-file progress, up to 200 MB each by default.
+  A file whose connection drops waits and is sent again, for up to five minutes.
 - The inbox is emptied as it is processed: an ingested file moves into the app's storage, and a
   duplicate or unsupported file moves to a `rejected` subfolder with its reason shown in the UI.
 - A thumbnail is generated at ingest.

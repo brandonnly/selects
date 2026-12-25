@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type Listed, withUpload } from "@/lib/library";
+import { createResender } from "@/lib/resend";
 import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -16,7 +17,7 @@ type UploadItem = {
   key: number;
   name: string;
   progress: number;
-  state: "waiting" | "uploading" | "reading" | "done";
+  state: "waiting" | "uploading" | "reading" | "disconnected" | "done";
   result?: UploadResponse;
 };
 
@@ -87,14 +88,22 @@ export function LibraryScreen() {
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
     const markPosted = alreadyPosted;
+    const resend = createResender();
     await runBatch(
       batch,
       async ({ file, key }) => {
         update(key, { state: "uploading" });
-        const result = await uploadFile(file, {
-          alreadyPosted: markPosted,
-          onProgress: (progress) => update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
-        });
+        const result = await resend(
+          file,
+          (resentAfter) =>
+            uploadFile(file, {
+              alreadyPosted: markPosted,
+              onProgress: (progress) =>
+                update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+              resentAfter,
+            }),
+          () => update(key, { state: "disconnected", progress: 0 }),
+        );
         update(key, { state: "done", progress: 1, result });
         answered.current.push(result);
         setListed((listed) => withUpload(listed, result));
@@ -327,6 +336,8 @@ function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | 
       return { text: "Uploading", tone: "muted" };
     case "reading":
       return { text: "Reading the file", tone: "muted" };
+    case "disconnected":
+      return { text: "Waiting for the connection", tone: "muted" };
     case "done":
       break;
   }
