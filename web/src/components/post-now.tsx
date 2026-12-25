@@ -320,7 +320,10 @@ function CheckedFrame({
       src={picture}
       alt="The frame that will be posted"
       onLoad={() => onSettled("shown")}
-      onError={() => onSettled("failed")}
+      onError={() => {
+        setPicture(undefined);
+        onSettled("failed");
+      }}
       className={box}
     />
   );

@@ -215,7 +215,7 @@ test.each<[string, () => Promise<void>]>([
   await show(0);
   await press("Post now");
   await fail();
-  expect(canPost()).toBe(false);
+  expect([canPost(), await pictures()]).toEqual([false, []]);
   expect([says("alert"), says("status")]).toEqual([["The frame couldn't be shown."], [""]]);
 
   await press("Try again");
