@@ -157,13 +157,21 @@ describe("a photo stored by a send whose answer was lost", () => {
 
 describe("uploading through a connection", () => {
   type Sent = { method: string; url: string; headers: Record<string, string>; body: unknown };
-  const native = globalThis.XMLHttpRequest;
+  const { XMLHttpRequest: request, setTimeout: set, clearTimeout: clear } = globalThis;
+  const timers = new Map<object, () => void>();
   let sent: Sent[];
-  let outcomes: ("answer" | "cut" | "refused")[];
+  let outcomes: ("answer" | "cut" | "refused" | "stalled")[];
 
   beforeEach(() => {
     sent = [];
     outcomes = [];
+    timers.clear();
+    globalThis.setTimeout = ((run: () => void) => {
+      const timer = {};
+      timers.set(timer, run);
+      return timer;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((timer: object) => timers.delete(timer)) as unknown as typeof clearTimeout;
     globalThis.XMLHttpRequest = class extends EventTarget {
       upload = new EventTarget();
       status = 0;
@@ -184,7 +192,8 @@ describe("uploading through a connection", () => {
             Object.assign(new Event("progress"), { lengthComputable: true, loaded, total: body.size }),
           );
         queueMicrotask(() => {
-          if (outcome !== "refused") progress(outcome === "cut" ? body.size / 2 : body.size);
+          if (outcome !== "refused") progress(outcome === "answer" ? body.size : body.size / 2);
+          if (outcome === "stalled") return [...timers.values()].at(-1)?.();
           if (outcome === "answer") {
             this.upload.dispatchEvent(new Event("load"));
             this.status = 409;
@@ -194,10 +203,14 @@ describe("uploading through a connection", () => {
           this.dispatchEvent(new Event("loadend"));
         });
       }
+      abort() {
+        this.dispatchEvent(new Event("abort"));
+        this.dispatchEvent(new Event("loadend"));
+      }
     } as unknown as typeof XMLHttpRequest;
   });
   afterEach(() => {
-    globalThis.XMLHttpRequest = native;
+    Object.assign(globalThis, { XMLHttpRequest: request, setTimeout: set, clearTimeout: clear });
   });
 
   const files = ["a", "b", "c", "d"].map((name) => new File([name.repeat(100)], `${name}.jpg`));
@@ -230,6 +243,31 @@ describe("uploading through a connection", () => {
       ["a", "b", "c", "d"].map((name) => `/api/uploads?name=${name}.jpg&alreadyPosted=true`),
     );
     expect(waits).toEqual([]);
+  });
+
+  test("sends a stalled upload again", async () => {
+    const { resend, waits } = setup();
+    outcomes = ["stalled"];
+
+    const log = await run(resend);
+
+    expect(log.filter((line) => line.endsWith("duplicate"))).toHaveLength(4);
+    expect(sent.filter(({ body }) => (body as File).name === "a.jpg")).toHaveLength(2);
+    expect(waits).toEqual([1000]);
+  });
+
+  test("two files at once share the time limit, and the files after them fail at their first try", async () => {
+    const { resend, now } = setup();
+    outcomes = Array.from({ length: 500 }, () => "refused");
+
+    const log = await run(resend);
+
+    expect(log.filter((line) => line.endsWith("failed"))).toHaveLength(4);
+    expect(now()).toBeLessThan(5.5 * MINUTE);
+    expect(sent.slice(-2).map(({ body }) => (body as File).name)).toEqual(["c.jpg", "d.jpg"]);
+    for (const name of ["c.jpg", "d.jpg"]) {
+      expect(sent.filter(({ body }) => (body as File).name === name)).toHaveLength(1);
+    }
   });
 
   test("a dropped connection holds the batch instead of failing the files after it", async () => {

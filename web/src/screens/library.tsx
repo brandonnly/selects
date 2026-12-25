@@ -21,6 +21,8 @@ type UploadItem = {
   result?: UploadResponse;
 };
 
+const WAITING_FOR_CONNECTION = "Waiting for the connection";
+
 /** Uploads run this many at a time. */
 const PARALLEL_UPLOADS = 2;
 
@@ -188,6 +190,9 @@ export function LibraryScreen() {
               </Button>
             )}
           </div>
+          <p role="status" className="sr-only">
+            {uploads.some(({ state }) => state === "disconnected") && WAITING_FOR_CONNECTION}
+          </p>
           <ul className="flex flex-col divide-y border-t">
             {uploads.map((item) => (
               <UploadRow key={item.key} item={item} />
@@ -336,7 +341,7 @@ function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | 
     case "reading":
       return { text: "Reading the file", tone: "muted" };
     case "disconnected":
-      return { text: "Waiting for the connection", tone: "muted" };
+      return { text: WAITING_FOR_CONNECTION, tone: "muted" };
     case "done":
       break;
   }

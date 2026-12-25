@@ -470,6 +470,22 @@ describe("an upload sent again because its answer was lost", () => {
     expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
   });
 
+  test("holds a likely re-export once when two sends of it overlap", async () => {
+    await upload("portrait");
+    const other = join(fixtureDir, "overlapping-export.jpg");
+    await sharp(fixtures.portraitReexport).keepMetadata().jpeg({ quality: 60 }).toFile(other);
+    await request("/api/uploads?name=portraitReexport.jpg", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: readFileSync(other),
+    });
+
+    await Promise.all([1, 2, 3].map(() => upload("portraitReexport")));
+
+    expect(await rejections()).toHaveLength(2);
+    expect(heldFiles()).toHaveLength(2);
+  });
+
   test("holds a re-export again when its bytes, name or mark differ", async () => {
     await upload("portrait");
     const other = join(fixtureDir, "other-export.jpg");
