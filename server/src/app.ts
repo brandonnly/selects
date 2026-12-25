@@ -30,6 +30,7 @@ import { createLibrary, duplicateMessage, errorKind, type Library } from "./libr
 import { createNotifier, NOTICE_HEADER } from "./notify";
 import { notifyRoutes } from "./notify-routes";
 import { passwordGate } from "./password";
+import { createPinThumbnails } from "./pin-thumbnail";
 import { publishRoutes } from "./publish-routes";
 import { createPublisher } from "./publisher";
 import { scheduleRoutes } from "./schedule-routes";
@@ -264,6 +265,7 @@ function createRoutes(
   }: Services,
 ) {
   const uploadDir = join(config.dataDir, "uploads");
+  const pins = createPinThumbnails();
 
   return new Elysia()
     .get("/api/health", ({ status }) => {
@@ -280,13 +282,27 @@ function createRoutes(
         headers: { "content-type": original.type, "cache-control": "private, no-cache" },
       });
     })
-    .get("/api/selects/:id/thumbnail", ({ params, status }) => {
-      const thumbnail = lib.thumbnail(params.id);
-      if (thumbnail === undefined) return status(404, notFound);
-      return new Response(Bun.file(thumbnail), {
-        headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=31536000, immutable" },
-      });
-    })
+    .get(
+      "/api/selects/:id/thumbnail",
+      async ({ params, query, status, request }) => {
+        const thumbnail = lib.thumbnail(params.id);
+        if (thumbnail === undefined) return status(404, notFound);
+        const headers = {
+          "content-type": "image/jpeg",
+          "cache-control": "private, max-age=31536000, immutable",
+        };
+        if (query.size === undefined) return new Response(Bun.file(thumbnail), { headers });
+        try {
+          const pin = await pins.render(thumbnail, { signal: request.signal });
+          return new Response(new Uint8Array(pin), { headers });
+        } catch {
+          // The thumbnail is missing or unreadable, or the request was dropped while it waited.
+          return status(404, notFound);
+        }
+      },
+      // One size by name, never a width from the URL.
+      { query: t.Object({ size: t.Optional(t.Literal("pin")) }) },
+    )
     .get(
       "/api/selects/:id/frame",
       async ({ params, query, status, request }) => {
