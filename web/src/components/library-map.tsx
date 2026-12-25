@@ -3,6 +3,7 @@ import L from "leaflet";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { stillThere } from "@/lib/pin-groups";
+import { ListedSelects } from "./listed-selects";
 import { MapBox, useLeafletMap, zoneCircle } from "./map";
 import { countSelects, createPins, isLocated, type Located, type Pins, UNGROUPED_LIMIT } from "./map-pins";
 
@@ -90,51 +91,9 @@ export function LibraryMap({
           }}
         >
           <SheetTitle className="section-title">{countSelects(together.length)}</SheetTitle>
-          <SelectGrid selects={together} onOpen={onOpen} />
+          <ListedSelects selects={together} onOpen={onOpen} />
         </SheetContent>
       </Sheet>
     </div>
-  );
-}
-
-const STEP = 60;
-
-function SelectGrid({ selects, onOpen }: { selects: Located[]; onOpen: (select: Select) => void }) {
-  const [shown, setShown] = useState(STEP);
-
-  const watchEnd = (end: HTMLDivElement) => {
-    const watcher = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setShown((count) => count + STEP);
-      },
-      { root: end.closest('[data-slot="sheet-content"]'), rootMargin: "600px" },
-    );
-    watcher.observe(end);
-    return () => watcher.disconnect();
-  };
-
-  return (
-    <>
-      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-        {selects.slice(0, shown).map((select) => (
-          <li key={select.id}>
-            <button
-              type="button"
-              className="block aspect-[4/5] w-full overflow-hidden bg-muted"
-              title={select.fileName}
-              onClick={() => onOpen(select)}
-            >
-              <img
-                className="size-full object-cover"
-                alt={select.fileName}
-                loading="lazy"
-                src={`/api/selects/${select.id}/thumbnail`}
-              />
-            </button>
-          </li>
-        ))}
-      </ul>
-      {shown < selects.length && <div ref={watchEnd} aria-hidden className="h-px shrink-0" />}
-    </>
   );
 }

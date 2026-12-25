@@ -9,6 +9,7 @@ class FakeElement extends EventTarget {
   src = "";
   complete = false;
   naturalWidth = 0;
+  focusable = true;
   parent: FakeElement | undefined;
   children: FakeElement[] = [];
   get isConnected(): boolean {
@@ -36,7 +37,7 @@ class FakeElement extends EventTarget {
     this.parent = undefined;
   }
   focus() {
-    active = this;
+    if (this.focusable) active = this;
   }
 }
 
@@ -55,8 +56,12 @@ let crowd: Located[];
 let limit: number;
 const WORLD = 256 * 2 ** 4;
 
-function fakeMarker(at: [number, number], { icon }: { icon: { html: FakeElement } }) {
+function fakeMarker(
+  at: [number, number],
+  { icon, keyboard }: { icon: { html: FakeElement }; keyboard: boolean },
+) {
   const element = new FakeElement();
+  element.focusable = keyboard;
   element.append(icon.html);
   const marker = {
     on: (type: string, listener: (event: object) => void) => {
@@ -378,3 +383,122 @@ test("Enter opens a pin when pressed and Space when let go, once however long th
   expect(press("keydown", " ", true)).toEqual([1, true]);
   expect(press("keyup", " ")).toEqual([2, true]);
 });
+
+/** Zooms and pans as Leaflet does, on a phone's map of 354 by 395 pixels. */
+function phoneMap() {
+  const size = { x: 354, y: 395 };
+  const project = ([latitude, longitude]: [number, number], at: number) => {
+    const angle = (Math.max(-85.0511287798, Math.min(85.0511287798, latitude)) * Math.PI) / 180;
+    const world = 256 * 2 ** at;
+    return {
+      x: (longitude / 360 + 0.5) * world,
+      y: (0.5 - Math.asinh(Math.tan(angle)) / (2 * Math.PI)) * world,
+    };
+  };
+  let middle = { x: 0.5, y: 0.5 };
+  const bounds = (left: number, top: number, right: number, bottom: number) => ({
+    pad: (share: number) =>
+      bounds(
+        left - (right - left) * share,
+        top - (bottom - top) * share,
+        right + (right - left) * share,
+        bottom + (bottom - top) * share,
+      ),
+    getTopLeft: () => ({ x: left, y: top }),
+    getBottomRight: () => ({ x: right, y: bottom }),
+    getSize: () => ({ x: right - left, y: bottom - top }),
+  });
+  const look = (at: number, to: { x: number; y: number }) => {
+    zoom = at;
+    middle = to;
+    heard.moveend?.();
+  };
+  const map = {
+    ...fakeMap(),
+    getPixelWorldBounds: () => bounds(0, 0, 256 * 2 ** zoom, 256 * 2 ** zoom),
+    getPixelBounds: () => {
+      const [x, y] = [middle.x * 256 * 2 ** zoom, middle.y * 256 * 2 ** zoom];
+      return bounds(x - size.x / 2, y - size.y / 2, x + size.x / 2, y + size.y / 2);
+    },
+    fitBounds: (
+      [low, high]: [[number, number], [number, number]],
+      options: { padding: [number, number] },
+    ) => {
+      const [a, b] = [project(low, 0), project(high, 0)];
+      const room = [size.x - 2 * options.padding[0], size.y - 2 * options.padding[1]] as const;
+      const deepest = Math.log2(Math.min(room[0] / (b.x - a.x), room[1] / (a.y - b.y)));
+      look(Math.min(19, Math.floor(deepest)), { x: (a.x + b.x) / 512, y: (a.y + b.y) / 512 });
+    },
+  } as unknown as LeafletMap;
+  return { map, home: () => look(1, { x: 0.5, y: 0.5 }) };
+}
+
+describe("in a large library every select can be reached", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const near = (latitude: number, longitude: number, degrees: number) => ({
+    latitude: latitude + (random() - 0.5) * degrees,
+    longitude: longitude + (random() - 0.5) * degrees,
+  });
+  const some = (count: number, place: () => { latitude: number; longitude: number }) =>
+    Array.from({ length: count }, place);
+  const places = [
+    ...some(40, () => near(0, 0, 120)),
+    ...some(120, () => near(10.5, -40.25, 0.2)),
+    ...some(40, () => near(10.5, -40.25, 0.0002)),
+    ...some(12, () => ({ latitude: 10.5, longitude: -40.25 })),
+    ...some(3, () => ({ latitude: 48, longitude: 7 })),
+    { latitude: -17, longitude: 179.9999 },
+    { latitude: -17, longitude: -179.9999 },
+    { latitude: 90, longitude: 0 },
+    { latitude: -90, longitude: 180 },
+  ];
+
+  for (const [way, open] of [
+    ["a tap", (element: FakeElement) => element.dispatchEvent(new Event("click"))],
+    ["Enter", (element: FakeElement) => pressKey(element, "Enter")],
+    ["Space", (element: FakeElement) => pressKey(element, " ")],
+  ] as const) {
+    test(`by ${way}, from the whole world to the closest zoom`, async () => {
+      const { createPins } = await import("./map-pins");
+      const { map, home } = phoneMap();
+      let reached: string[] = [];
+      pins = createPins(map, {
+        onOpen: ({ id }) => {
+          reached = [id];
+        },
+        onList: (selects) => {
+          reached = selects.map(({ id }) => id);
+        },
+      });
+      const selects = Array.from({ length: Math.max(places.length, limit + 1) }, (_, index) => {
+        const place = places[index] ?? near(30, 100, 20);
+        return { id: `s${index}`, fileName: `s${index}.jpg`, ...place } as Located;
+      });
+      pins.update(selects);
+
+      const lost: string[] = [];
+      for (const select of selects) {
+        home();
+        reached = [];
+        for (let from = -1; reached.length === 0 && zoom > from; ) {
+          from = zoom;
+          pins.focus([select]);
+          if (active === undefined || active === container) break;
+          expect(active.title).toMatch(/^(s\d+\.jpg|\d+ selects)$/);
+          open(active);
+        }
+        if (!reached.includes(select.id)) lost.push(select.id);
+      }
+      expect(lost).toEqual([]);
+    });
+  }
+});
+
+function pressKey(element: FakeElement, key: string) {
+  for (const type of ["keydown", "keyup"])
+    element.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { key, repeat: false }));
+}

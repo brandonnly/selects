@@ -16,7 +16,7 @@ export function isLocated(select: Select): select is Located {
   return Number.isFinite(select.latitude) && Number.isFinite(select.longitude);
 }
 
-export const UNGROUPED_LIMIT = 100;
+export const UNGROUPED_LIMIT = 500;
 
 type Pin = {
   marker: L.Marker;
