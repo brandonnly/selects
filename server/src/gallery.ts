@@ -236,7 +236,7 @@ export function createGallery(options: GalleryOptions) {
       .then(() => Bun.sleep(0))
       .then(() => {
         waiting = false;
-        return runDueNow(askedAt);
+        return runDueNow({ askedAt, failed: false });
       })
       .catch((error) => console.error(`Gallery output failed (${errorKind(error)}).`));
     return tail;
@@ -295,12 +295,15 @@ export function createGallery(options: GalleryOptions) {
     }
   }
 
+  /** When a run was asked for, and whether a manifest failed in it: it is not tried again in that run. */
+  type Run = { askedAt: number; failed: boolean };
+
   function withdraw(): void {
     Object.assign(manifest, { withdraw: true, failures: 0, nextAt: 0 });
     void runDue();
   }
 
-  async function runDueNow(askedAt: number): Promise<void> {
+  async function runDueNow(run: Run): Promise<void> {
     if (bucket === undefined) return;
     adoptPending();
     const due = db
@@ -310,11 +313,11 @@ export function createGallery(options: GalleryOptions) {
       )
       .all(mode, clock.now());
     for (const { post_id } of due) {
-      while (manifest.withdraw && manifest.nextAt <= askedAt) await writeManifest(bucket, askedAt);
+      while (manifest.withdraw && manifest.nextAt <= run.askedAt) await writeManifest(bucket, run);
       const row = rowOf(post_id);
       if (row?.state === "writing") await writeImage(bucket, row);
     }
-    await writeManifest(bucket, askedAt);
+    if (!run.failed) await writeManifest(bucket, run);
   }
 
   async function writeImage(bucket: Bucket, row: Row): Promise<void> {
@@ -444,9 +447,7 @@ export function createGallery(options: GalleryOptions) {
     };
   }
 
-  /** Waits are judged from when the run was asked for: one that fails is left to a run asked for later. */
-  async function writeManifest(bucket: Bucket, askedAt: number): Promise<void> {
-    if (manifest.withdraw && manifest.nextAt > askedAt) return;
+  async function writeManifest(bucket: Bucket, run: Run): Promise<void> {
     // Taken down before the manifest is built, so a withdrawal asked for meanwhile is not lost.
     const withdrawing = manifest.withdraw;
     manifest.withdraw = false;
@@ -483,8 +484,13 @@ export function createGallery(options: GalleryOptions) {
       .map((row) => ({ postId: row.post_id, key: row.frame_key }));
     const { body, hash } = build(base);
     if (hash !== manifest.hash) {
-      if (!withdrawing && hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
-      if (manifest.nextAt > askedAt) return;
+      // A privacy change or a removal never waits behind the backoff of an earlier manifest.
+      if (hash !== manifest.failedHash) Object.assign(manifest, { failures: 0, nextAt: 0 });
+      // A withdrawal that failed is left to a run asked for since, not one already waiting.
+      if (manifest.nextAt > (withdrawing ? run.askedAt : clock.now())) {
+        manifest.withdraw = withdrawing;
+        return;
+      }
       try {
         await bucket.putObject(MANIFEST_KEY, new TextEncoder().encode(body), MANIFEST_HEADERS, async () => {
           // A write given up on that landed anyway, maybe over a newer one. The manifest is
@@ -502,6 +508,7 @@ export function createGallery(options: GalleryOptions) {
           failedHash: undefined,
         });
       } catch (error) {
+        run.failed = true;
         const now = clock.now();
         const delays = withdrawing ? WITHDRAWAL_DELAYS : RETRY_DELAYS;
         const delay = delays[Math.min(manifest.failures, delays.length - 1)] ?? MINUTE;

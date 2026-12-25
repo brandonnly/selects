@@ -1094,39 +1094,39 @@ describe("a withdrawal from the manifest", () => {
     });
   }
 
-  test("that fails is tried on the next run, then after the usual waits, whatever images are stored", async () => {
-    const { parts, id, posts, location } = await waiting({ images: ["portrait", "square", "landscape"] });
-    db.query("UPDATE gallery_posts SET next_attempt_at = ? WHERE post_id = ?").run(
-      clock.now() + 60 * 1000,
-      posts[2]?.id ?? "",
-    );
-    put = refuse("manifest");
-    hide(parts, id);
+  for (const restarted of [false, true]) {
+    test(`that fails${restarted ? " after a restart, with nothing hidden," : ""} is tried once a run, and holds up no post stored since`, async () => {
+      const before = await waiting({ images: ["portrait", "square", "landscape"] });
+      const parts = restarted ? start() : before.parts;
+      const late = before.posts[2]?.id ?? "";
+      const due = clock.now() + 3 * 60 * 1000;
+      db.query("UPDATE gallery_posts SET next_attempt_at = ? WHERE post_id = ?").run(due, late);
+      put = refuse("manifest");
+      if (!restarted) hide(parts, before.id);
 
-    expect(await run(parts)).toEqual(["manifest", "image", "image"]);
-    clock.advance(30 * 1000);
-    expect(await run(parts)).toEqual(["manifest"]);
-    clock.advance(30 * 1000);
-    expect(await run(parts)).toEqual(["image"]);
-    clock.advance(30 * 1000);
-    expect(await run(parts)).toEqual(["manifest"]);
-    clock.advance(60 * 1000);
-    expect(await run(parts)).toEqual([]);
+      expect(await run(parts)).toEqual(["manifest", "image", "image"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual([]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
 
-    // One asked for since does not wait for it.
-    put = undefined;
-    hide(parts, id, false);
-    hide(parts, id);
-    await parts.gallery.settled();
-    expect(writes).toEqual(["manifest"]);
-    expect(location()).toBeNull();
-  });
+      // Five minutes to wait for that manifest, but not for one with another post in it.
+      put = undefined;
+      clock.advance(60 * 1000);
+      expect(await run(parts)).toEqual(["image", "manifest"]);
+      expect(manifest()?.posts.map((post) => post.id)).toContain(late);
+      expect(before.location() === null).toBe(!restarted);
+    });
+  }
 
   for (const during of ["manifest", "image"]) {
-    test(`asked for during the ${during} upload is tried before the next image, though manifests are refused`, async () => {
+    test(`asked for during the ${during} upload is tried before the next image, though every write is refused`, async () => {
       const { parts, id } = await waiting({ images: ["portrait", "square"] });
       hide(parts, id);
-      const refusing = refuse("manifest");
       const asking = once(during, () => {
         hide(parts, id, false);
         hide(parts, id);
@@ -1134,7 +1134,7 @@ describe("a withdrawal from the manifest", () => {
       put = async (...write) => {
         await asking(write[0], async () => {}, write[2]);
         clock.advance(5000);
-        await refusing(...write);
+        throw new BucketError("The bucket refused to store the object.");
       };
 
       expect(await run(parts)).toEqual(
@@ -1142,6 +1142,9 @@ describe("a withdrawal from the manifest", () => {
           ? ["manifest", "manifest", "image", "image"]
           : ["manifest", "image", "manifest", "image"],
       );
+      // The run the request queued leaves the early retry to the timer.
+      clock.advance(30 * 1000);
+      expect((await run(parts))[0]).toBe("manifest");
     });
   }
 

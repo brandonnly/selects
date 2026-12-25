@@ -35,8 +35,8 @@ so a coordinate or file name in it is published for good.
   next run. Its writes run on a timer of their own (every 30 seconds) and are retried apart
   from the post: after 1, 5 and 15 minutes, then hourly for as long as they fail. A manifest
   that should hold something new (a privacy change, a removal) waits behind no such wait: it is
-  tried at once, before any image waiting to be written. A withdrawal that fails is tried again on
-  the timer's next run, then after the same waits, which only another withdrawal cuts short. The
+  tried at once, a withdrawal before any image waiting to be written. One that fails is not tried
+  again in the same run; a withdrawal is on the timer's next run, then after the same waits. The
   Posted screen shows each post's gallery state and why a write is being retried.
 - **Privacy wins after the fact.** An entry's coordinates are listed only while the select is
   still in the library, `published(id)` still gives it the same coordinates it was sent with,
