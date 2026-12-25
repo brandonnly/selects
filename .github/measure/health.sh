@@ -20,10 +20,17 @@ ready() { # image, port, extra flags: ms from `docker run` to the first 200 and 
 }
 
 case $1 in
+mutant)
+  t=$2
+  printf 'FROM selects:after\nHEALTHCHECK --interval=30s --start-interval=1s CMD ["true"]\n' | docker build -q -t selects:always-ok - >/dev/null
+  printf 'FROM selects:after\nHEALTHCHECK --interval=30s --start-interval=1s CMD ["false"]\n' | docker build -q -t selects:always-bad - >/dev/null
+  if .github/scripts/smoke-test-image.sh selects:$t >/tmp/m 2>&1; then echo "MUTANT $t: PASSED (bad)"; else echo "MUTANT $t: failed as it should: $(grep error /tmp/m | tail -1 | sed 's/::error:://')"; fi
+  ;;
 host)
   $D version -f 'client {{.Client.Version}} server {{.Server.Version}}'; cat /proc/loadavg
   for i in 1 2 3 4 5; do for v in before after; do echo "HOST round $i $v: $(ready selects:$v 3100)"; done; done
-  echo "== conditions, new check"
+  ;;
+conditions)
   echo "as 99:100, read-only: $(ready selects:after 3100 --user 99:100 --read-only --tmpfs /data:uid=99,gid=100 --tmpfs /tmp)"
   echo "read-only, no writable /tmp: $(ready selects:after 3100 --read-only)"
   echo "IPv6 off: $(ready selects:after 3100 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1)"
@@ -32,13 +39,14 @@ host)
   $D run -d --name p4 --env PORT=4000 selects:after >/dev/null; sleep 3; echo "PORT=4000: $($D inspect -f '{{.State.Health.Status}}' p4)"; $D rm -fv p4 >/dev/null
   echo "one CPU at 0.25: before $(ready selects:before 3100 --cpus 0.25)"
   echo "one CPU at 0.25: after $(ready selects:after 3100 --cpus 0.25)"
-  echo "== CPU of the checks (container cgroup, 40 s with a check a second, twice)"
-  for i in 1 2; do for v in none before after; do
+  ;;
+cpu)
+  for i in 1; do for v in none before after; do
     img=selects:$v; flags=(--health-interval 1s --health-start-interval 1s); [ $v = none ] && { img=selects:after; flags=(--no-healthcheck); }
-    $D run -d --name cpu "${flags[@]}" $img >/dev/null; sleep 5
+    $D run -d --name cpu "${flags[@]}" $img >/dev/null; sleep 4
     id=$($D inspect -f '{{.Id}}' cpu); cg=$(find /sys/fs/cgroup -type d -name "*$id*" | head -1)
-    a=$(awk '/usage_usec/{print $2}' $cg/cpu.stat); n1=$(now); sleep 40; b=$(awk '/usage_usec/{print $2}' $cg/cpu.stat)
-    echo "CPU round $i $v: $(( (b - a) / 40 )) us per second of container CPU, memory.peak $(( $(cat $cg/memory.peak) / 1048576 )) MB"
+    a=$(awk '/usage_usec/{print $2}' $cg/cpu.stat); n1=$(now); sleep 20; b=$(awk '/usage_usec/{print $2}' $cg/cpu.stat)
+    echo "CPU round $i $v: $(( (b - a) / 20 )) us per second of container CPU, memory.peak $(( $(cat $cg/memory.peak) / 1048576 )) MB"
     $D rm -fv cpu >/dev/null
   done; done
   ;;
@@ -57,6 +65,12 @@ engine) # an older or newer Docker, inside a container of its own
     echo "ENGINE $v round $i $w: healthy $r ms after docker run returned"
     docker exec dind-$v docker rm -fv x >/dev/null
   done; done
+  docker rm -fv dind-$v >/dev/null
+  ;;
+engine-build)
+  v=$2
+  docker run -d --privileged --name dind-$v -e DOCKER_TLS_CERTDIR= -v "$PWD:/src:ro" docker:$v-dind >/dev/null
+  for _ in $(seq 60); do docker exec dind-$v docker info >/dev/null 2>&1 && break; sleep 1; done
   for f in Dockerfile.before Dockerfile; do
     if docker exec -e DOCKER_BUILDKIT=1 dind-$v docker build -q -f /src/$f /src >/tmp/b-$v 2>&1; then echo "BUILD on $v, BuildKit, $f: ok"; else echo "BUILD on $v, BuildKit, $f: FAILED $(tail -c 300 /tmp/b-$v)"; fi
     if docker exec -e DOCKER_BUILDKIT=0 dind-$v docker build -q -f /src/$f /src >/tmp/b-$v 2>&1; then echo "BUILD on $v, legacy, $f: ok"; else echo "BUILD on $v, legacy, $f: FAILED $(tail -c 300 /tmp/b-$v)"; fi

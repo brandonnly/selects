@@ -33,7 +33,7 @@ jobs:
   image:
     name: Build the image and smoke-test it
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,21 +41,18 @@ jobs:
       # Built for the runner's platform and kept on the runner: nothing is pushed.
       - run: docker build --tag selects:ci .
       - run: .github/scripts/smoke-test-image.sh selects:ci
+
+  measure:
+    name: Measure ${{ matrix.what }}
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [mutant always-ok, mutant always-bad, mutant before, host 1, host 2, conditions, cpu 1, cpu 2, podman, engine 20.10 0 1, engine 24 0 1, engine 25 0 1, engine 27 0 3, engine-build 20.10, engine-build 24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build -q --tag selects:after . && docker build -q --tag selects:before -f Dockerfile.before .
-      - name: Smoke test must fail on a check that always passes, always fails, or the old one
-        if: always()
-        run: |
-          printf 'FROM selects:after\nHEALTHCHECK --interval=30s --start-interval=1s CMD ["true"]\n' | docker build -q -t selects:always-ok -
-          printf 'FROM selects:after\nHEALTHCHECK --interval=30s --start-interval=1s CMD ["false"]\n' | docker build -q -t selects:always-bad -
-          for t in always-ok always-bad before; do
-            if timeout 200 .github/scripts/smoke-test-image.sh selects:$t >/tmp/$t 2>&1; then echo "MUTANT $t: PASSED (bad)"; else echo "MUTANT $t: failed as it should: $(grep error /tmp/$t | tail -1 | sed 's/::error:://')"; fi
-          done
-      - run: .github/measure/health.sh host
-        if: always()
-      - run: .github/measure/health.sh podman
-        if: always()
-      - name: Older and newer engines
-        if: always()
-        run: |
-          for a in "20.10 1" "24 2" "25 3" "27 3"; do set -- $a; .github/measure/health.sh engine $1 0 $2 > /tmp/e-$1 2>&1 & done
-          wait; cat /tmp/e-*
+      - run: .github/measure/health.sh ${{ matrix.what }}
