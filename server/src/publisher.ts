@@ -127,8 +127,6 @@ export type PublisherOptions = {
   clock: Clock;
   /** Which Instagram the API talks to; recorded on each post. */
   mode: InstagramMode;
-  /** How a container is checked while it is processed. Default: Meta's advice. */
-  containerPolling?: { intervalMs: number; limitMs: number };
   /** Picks a hashtag set. Default: Math.random. */
   random?: () => number;
   /**
@@ -152,11 +150,9 @@ export type PublisherOptions = {
 /** The wait before each retry: three retries over fifteen minutes. */
 export const RETRY_DELAYS = [2 * MINUTE, 5 * MINUTE, 8 * MINUTE] as const;
 
-/**
- * How often a container is checked while Instagram processes it, and for how long: about once a
- * minute for at most five minutes, as Meta advises for the real API.
- */
-export const META_CONTAINER_POLLING = { intervalMs: MINUTE, limitMs: 5 * MINUTE } as const;
+/** The waits between checks of a container Instagram is processing, then once a minute (ADR 0015). */
+const CONTAINER_WAITS = [1000, 2000, 4000, 8000, 15_000, 30_000] as const;
+const CONTAINER_LIMIT_MS = 5 * MINUTE;
 
 /** How often the content is built again when a select's capture data changes during an attempt. */
 const MAX_ROUNDS = 3;
@@ -787,15 +783,15 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   async function waitUntilFinished(token: string, containerId: string): Promise<void> {
-    const { intervalMs, limitMs } = options.containerPolling ?? META_CONTAINER_POLLING;
-    const started = clock.now();
-    for (;;) {
+    const deadline = clock.now() + CONTAINER_LIMIT_MS;
+    for (let check = 0; ; check++) {
       const status = await api.containerStatus(token, containerId);
       if (status === "FINISHED") return;
       if (status !== "IN_PROGRESS")
         throw new PostFailure(`Instagram could not process the image (${status}).`, true);
-      if (clock.now() - started + intervalMs > limitMs) break;
-      await clock.sleep(intervalMs);
+      const wait = Math.min(CONTAINER_WAITS[check] ?? MINUTE, deadline - clock.now());
+      if (wait <= 0) break;
+      await clock.sleep(wait);
     }
     throw new PostFailure("Instagram took too long to process the image.", true);
   }

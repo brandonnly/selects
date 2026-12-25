@@ -48,6 +48,8 @@ export type FakeFailure =
   | "transient"
   /** Meta's application request limit. */
   | "rate-limit"
+  /** Meta's limit on Instagram requests for one account. Its HTTP status is unverified. */
+  | "account-rate-limit"
   /** The account's 24-hour publishing limit. */
   | "publish-limit"
   /** The work is done, then the answer is lost: a 500 as if the connection dropped. */
@@ -119,6 +121,8 @@ export function createFakeInstagram({
       return graphError(500, 2, "Service temporarily unavailable", { is_transient: true });
     if (failure === "rate-limit")
       return graphError(400, 4, "Application request limit reached", { is_transient: true });
+    if (failure === "account-rate-limit")
+      return graphError(400, 80002, "There have been too many calls to this Instagram account.");
     if (failure === "permission") {
       return graphError(403, 10, "Application does not have permission for this action");
     }
