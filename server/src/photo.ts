@@ -87,6 +87,20 @@ export function endsLikeWholePhoto(path: string, bytes: number): boolean {
   }
 }
 
+/** One byte more than a JPEG metadata segment can hold, so its padding is never this long. */
+const LONG_ZERO_RUN = 64 * 1024;
+
+export async function hasLongZeroRun(path: string): Promise<boolean> {
+  let run = 0;
+  for await (const chunk of Bun.file(path).stream()) {
+    for (let i = 0; i < chunk.length; i++) {
+      run = chunk[i] === 0 ? run + 1 : 0;
+      if (run === LONG_ZERO_RUN) return true;
+    }
+  }
+  return false;
+}
+
 /** Writes a JPEG thumbnail, upright and in sRGB, no larger than 640 px on its long side. */
 export async function writeThumbnail(source: string, target: string): Promise<void> {
   await sharp(source)

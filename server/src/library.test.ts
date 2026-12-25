@@ -712,6 +712,11 @@ describe("the inbox", () => {
       now = Math.max(...waiting().map((name) => statSync(join(inbox(), name)).ctimeMs)) + seconds * 1000;
     };
     const waiting = () => readdirSync(inbox()).filter((name) => name !== "rejected");
+    const partialFile = (bytes: Uint8Array) => {
+      const path = join(dataDir, "partial");
+      writeFileSync(path, bytes);
+      return path;
+    };
 
     test.each(["jpeg", "png"] as const)("takes a %s once it has been still for ten seconds", async (kind) => {
       drop(names[kind]);
@@ -723,11 +728,11 @@ describe("the inbox", () => {
       expect(waiting()).toEqual([]);
     });
 
-    test("gives a TIFF, which nothing shows to be whole, two minutes, and takes it at once when asked", async () => {
+    test("gives a TIFF, which nothing shows to be whole, a minute, and takes it at once when asked", async () => {
       drop("landscape");
-      stillFor(119);
+      stillFor(59);
       expect(await looked.lookInInbox()).toEqual(NOTHING);
-      stillFor(121);
+      stillFor(61);
       expect(await looked.lookInInbox()).toEqual(ADDED);
 
       write("other.tif", await makePhoto({ scene: 5, width: 300, height: 200, format: "tiff" }));
@@ -750,14 +755,14 @@ describe("the inbox", () => {
         for (const [name, part] of Object.entries(copies)) {
           write(name, part);
           if (name === "sparse.bin") truncateSync(join(inbox(), name), bytes.length);
-          for (const seconds of [11, 60, 119]) {
+          for (const seconds of [11, 35, 59]) {
             stillFor(seconds);
             expect(await looked.lookInInbox()).toEqual(NOTHING);
           }
           expect(waiting()).toEqual([name]);
 
           write(name, bytes);
-          stillFor(kind === "tiff" ? 121 : 11);
+          stillFor(kind === "tiff" ? 61 : 11);
           expect(await looked.lookInInbox()).toEqual(ADDED);
           const [select] = looked.list();
           expect(select?.bytes).toBe(bytes.length);
@@ -766,11 +771,11 @@ describe("the inbox", () => {
         }
       });
 
-      test("and never goes on is rejected after two minutes", async () => {
+      test("and never goes on is rejected after a minute", async () => {
         write("cut.bin", whole().subarray(0, 5000));
-        stillFor(119);
+        stillFor(59);
         expect(await looked.lookInInbox()).toEqual(NOTHING);
-        stillFor(121);
+        stillFor(61);
         expect(await looked.lookInInbox()).toEqual({ added: 0, rejected: 1 });
         expect(looked.rejections()).toMatchObject([{ fileName: "cut.bin", reason: "unsupported" }]);
       });
@@ -789,6 +794,49 @@ describe("the inbox", () => {
       stillFor(11);
       expect(await looked.lookInInbox()).toEqual(ADDED);
       expect(looked.list()[0]?.bytes).toBe(bytes.length);
+    });
+
+    test("leaves a photo that decodes with zeros where its middle is not written yet", async () => {
+      const bytes = await makePhoto({ scene: 1, width: 3000, height: 2000, format: "jpeg" });
+      const partial = Buffer.from(bytes);
+      partial.fill(0, 20_000, 20_000 + 64 * 1024);
+      expect(
+        await looked.ingest(partialFile(partial), { fileName: "p.jpg", source: "upload" }),
+      ).toMatchObject({
+        status: "added",
+      });
+
+      write("partial.jpg", partial);
+      stillFor(59);
+      expect(await looked.lookInInbox()).toEqual(NOTHING);
+      expect(waiting()).toEqual(["partial.jpg"]);
+
+      write("partial.jpg", bytes);
+      stillFor(11);
+      expect(await looked.lookInInbox()).toEqual(ADDED);
+      expect(looked.list()[0]?.bytes).toBe(bytes.length);
+    });
+
+    describe("a whole photo with the most zero padding a metadata segment can hold", () => {
+      const head = Buffer.from([0xff, 0xd8, 0xff, 0xef, 0xff, 0xff]);
+      const rest = () => readFileSync(fixtures.portrait).subarray(2);
+
+      test("is taken after ten seconds", async () => {
+        write("padded.jpg", Buffer.concat([head, Buffer.alloc(65_533), rest()]));
+        stillFor(11);
+        expect(await looked.lookInInbox()).toEqual(ADDED);
+      });
+
+      test("is taken after a minute where the filesystem stores fewer blocks than its size", async () => {
+        write("padded.jpg", head);
+        const file = openSync(join(inbox(), "padded.jpg"), "r+");
+        writeSync(file, rest(), 0, rest().length, head.length + 65_533);
+        closeSync(file);
+        stillFor(59);
+        expect(await looked.lookInInbox()).toEqual(NOTHING);
+        stillFor(61);
+        expect(await looked.lookInInbox()).toEqual(ADDED);
+      });
     });
 
     test("leaves a photo whose second picture is still being copied", async () => {
@@ -814,7 +862,7 @@ describe("the inbox", () => {
         expect(await looked.lookInInbox()).toEqual(NOTHING);
         expect(decodes).toBeGreaterThan(0);
         decodes = 0;
-        for (let look = 0; look < 20; look++) {
+        for (let look = 0; look < 9; look++) {
           now += 5000;
           expect(await looked.lookInInbox()).toEqual(NOTHING);
         }
@@ -822,7 +870,7 @@ describe("the inbox", () => {
       } finally {
         sharp.queue.off("change", count);
       }
-      stillFor(121);
+      stillFor(61);
       expect(await looked.lookInInbox()).toEqual({ added: 0, rejected: 1 });
     });
 

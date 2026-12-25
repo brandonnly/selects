@@ -20,6 +20,7 @@ import {
   endsLikeWholePhoto,
   type Format,
   hashDistance,
+  hasLongZeroRun,
   inspectPhoto,
   MIME_TYPES,
   type Photo,
@@ -99,7 +100,8 @@ const UNSUPPORTED = "Not a JPEG, PNG or TIFF.";
 /** A file in the inbox modified more recently than this may still be copying in. */
 const INBOX_SETTLE_MS = 10_000;
 
-const INBOX_DOUBT_MS = 2 * MINUTE;
+const INBOX_DOUBT_MS = MINUTE;
+const INBOX_RETRY_MS = 2 * MINUTE;
 
 export type ScanResult = { added: number; rejected: number };
 
@@ -348,7 +350,7 @@ export function createLibrary({
         if (inDoubt) {
           const hasHole = file.blocks * 512 < file.size;
           if (hasHole || doubtedAtChange.get(entry.name) === file.ctimeMs) continue;
-          if (!endsLikeWholePhoto(path, file.size)) {
+          if (!endsLikeWholePhoto(path, file.size) || (await hasLongZeroRun(path))) {
             doubtedAtChange.set(entry.name, file.ctimeMs);
             continue;
           }
@@ -381,7 +383,7 @@ export function createLibrary({
         stuck.ended(entry.name);
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
-        retryAt.set(entry.name, clock.now() + INBOX_DOUBT_MS);
+        retryAt.set(entry.name, clock.now() + INBOX_RETRY_MS);
       }
     }
     stuck.say();
