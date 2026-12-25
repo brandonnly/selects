@@ -18,7 +18,13 @@ import { createInstagramApi, type InstagramApi } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
 import { createLibrary, type Library } from "./library";
 import { migrations } from "./migrations";
-import { createPublisher, type Publisher, type PublisherOptions, RETRY_DELAYS } from "./publisher";
+import {
+  createPublisher,
+  type Publisher,
+  type PublisherOptions,
+  RETRY_DELAYS,
+  UNCONFIRMED_CHECK_MS,
+} from "./publisher";
 import { createSettings } from "./settings";
 import { createZones } from "./zones";
 
@@ -947,6 +953,98 @@ describe("a publish interrupted part way", () => {
 
     await stopStale(started.done);
     expect(publisher.post(started.post.id)?.state).toBe("published");
+    expect(instagram.media).toHaveLength(1);
+  });
+});
+
+describe("a retry that finds its container still being published", () => {
+  /** Answers IN_PROGRESS for a container asked to publish, until told to say what the fake knows. */
+  function slowStatus() {
+    const slow = { on: true };
+    const parts = setup({
+      wrapApi: (api) => ({
+        ...api,
+        async containerStatus(...args) {
+          const status = await api.containerStatus(...args);
+          return slow.on && status === "PUBLISHED" ? "IN_PROGRESS" : status;
+        },
+      }),
+    });
+    return { ...parts, slow };
+  }
+
+  test("waits, and records the post once Instagram says it is out", async () => {
+    const { publisher, account, slow } = slowStatus();
+    await connect(account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "lost");
+
+    const first = await postNow(publisher, id);
+    await after(publisher, RETRY_DELAYS[0]);
+    expect(publisher.post(first.id)).toMatchObject({ state: "retrying", attempts: 2 });
+    expect(instagram.containers()).toHaveLength(1);
+
+    slow.on = false;
+    await after(publisher, RETRY_DELAYS[1]);
+
+    expect(publisher.post(first.id)).toMatchObject({
+      state: "published",
+      permalink: instagram.media[0]?.permalink,
+    });
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+  });
+
+  test("waits after a restart too", async () => {
+    const before = slowStatus();
+    await connect(before.account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "hang");
+    const started = await before.publisher.publish({ selectIds: [id], dryRun: false });
+    if (started.status !== "started") throw new Error(started.status);
+    while (instagram.media.length === 0) await Bun.sleep(5);
+
+    const { publisher } = slowStatus();
+    publisher.recover();
+    await publisher.runDue();
+
+    expect(publisher.post(started.post.id)?.state).toBe("retrying");
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+    await stopStale(started.done);
+  });
+
+  test("ends as unconfirmed, out of the pool, for its owner to settle", async () => {
+    const { publisher, account } = slowStatus();
+    await connect(account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "lost");
+
+    const first = await postNow(publisher, id);
+    for (const delay of RETRY_DELAYS) await after(publisher, delay);
+    expect(publisher.post(first.id)).toMatchObject({ state: "unconfirmed", attempts: 4 });
+    for (let i = 0; i < 6; i++) await after(publisher, UNCONFIRMED_CHECK_MS);
+
+    expect(publisher.post(first.id)?.state).toBe("unconfirmed");
+    expect(library.pool()).toEqual([]);
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+    expect(await publisher.resolve(first.id, { posted: true })).toMatchObject({ state: "published" });
+  });
+
+  test("makes a new container when Instagram was never asked to publish the first", async () => {
+    const { publisher, account } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(1000);
+    const id = await addSelect("portrait");
+
+    const first = await postNow(publisher, id);
+    expect(first.error).toContain("took too long");
+    instagram.setProcessingPolls(1);
+    await after(publisher, RETRY_DELAYS[0]);
+
+    expect(publisher.post(first.id)).toMatchObject({ state: "published", attempts: 2 });
+    expect(instagram.containers().map((c) => c.status)).toEqual(["IN_PROGRESS", "PUBLISHED"]);
     expect(instagram.media).toHaveLength(1);
   });
 });

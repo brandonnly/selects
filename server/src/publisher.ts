@@ -697,6 +697,9 @@ export function createPublisher(options: PublisherOptions) {
         await recordPublished(found?.id ?? null, found?.permalink ?? null);
         return;
       }
+      if (status === "IN_PROGRESS" && post.publish_requested_at !== null) {
+        throw new PostFailure("Waiting to learn whether the interrupted publish went through.", true);
+      }
       if (status === "FINISHED" && post.publish_requested_at !== null) {
         const now = build(selectIds, post.hashtag_set);
         // Unchanged: publishing the same container again is safe, as Instagram publishes it once.
