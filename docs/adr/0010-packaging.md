@@ -48,7 +48,8 @@ behind the optional password, and how the arm64 image is built and checked.
 - The published arm64 image is built on amd64, not on the arm64 runner; it is the pushed image
   itself that is tested on arm64 before `latest` moves. A version tag whose image fails that
   test stays published under its version.
-- Elysia's peer dependencies put TypeScript in the image's `node_modules`, unused at run time.
+- Bun installs Elysia's optional peer dependencies, TypeScript and type packages the server never
+  runs. The Dockerfile removes them by name, so if an upgrade renames one, the image only grows.
 - A host folder mounted at `/data` must be writable by the container's user; a named volume
   needs nothing.
 - Installing on iOS uses `apple-touch-icon.png`; the manifest's dark theme color is not
