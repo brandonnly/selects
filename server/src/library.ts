@@ -10,6 +10,7 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { type Clock, MINUTE, systemClock } from "./clock";
 import { createFailureLog } from "./failure-log";
@@ -319,7 +320,7 @@ export function createLibrary({
     over: "The inbox files that could not be added or moved out have now been dealt with or removed.",
   });
   const retryAt = new Map<string, number>();
-  const undecodedAtChange = new Map<string, number>();
+  const doubtedAtChange = new Map<string, number>();
 
   async function scanInboxNow({ everything }: { everything: boolean }): Promise<ScanResult> {
     mkdirSync(dirs.rejected, { recursive: true });
@@ -331,7 +332,7 @@ export function createLibrary({
     );
     const names = new Set(files.map((entry) => entry.name));
     stuck.keepOnly(names);
-    for (const remembered of [retryAt, undecodedAtChange]) {
+    for (const remembered of [retryAt, doubtedAtChange]) {
       for (const name of remembered.keys()) if (!names.has(name)) remembered.delete(name);
     }
     for (const entry of files) {
@@ -341,19 +342,21 @@ export function createLibrary({
       try {
         // The change time, which every write moves and no copier can set: a file still being
         // written is left alone even when the copier kept the photo's old modified time.
-        const file = statSync(path);
+        const file = await stat(path);
         if (inboxSettleMs > 0 && file.ctimeMs > settled) continue;
         const inDoubt = !everything && file.ctimeMs > now - INBOX_DOUBT_MS;
-        if (
-          inDoubt &&
-          (undecodedAtChange.get(entry.name) === file.ctimeMs || !endsLikeWholePhoto(path, file))
-        ) {
-          continue;
+        if (inDoubt) {
+          const hasHole = file.blocks * 512 < file.size;
+          if (hasHole || doubtedAtChange.get(entry.name) === file.ctimeMs) continue;
+          if (!endsLikeWholePhoto(path, file.size)) {
+            doubtedAtChange.set(entry.name, file.ctimeMs);
+            continue;
+          }
         }
 
         const ingested = await ingest(path, { fileName: entry.name, source: "inbox" });
         if (inDoubt && ingested.status === "unsupported") {
-          undecodedAtChange.set(entry.name, file.ctimeMs);
+          doubtedAtChange.set(entry.name, file.ctimeMs);
           continue;
         }
         if (ingested.status === "added") {
