@@ -17,6 +17,7 @@ import {
   EXTENSIONS,
   type Format,
   hashDistance,
+  identifyPhoto,
   inspectPhoto,
   MIME_TYPES,
   type Photo,
@@ -177,12 +178,12 @@ export function createLibrary({
     return run;
   };
 
-  function findDuplicate(photo: Photo): Match | undefined {
+  function findDuplicate(sha256: string): Match | undefined {
     const found = db
       .query<{ file_name: string; select_id: string | null }, [string]>(
         "SELECT file_name, select_id FROM fingerprints WHERE sha256 = ?",
       )
-      .get(photo.sha256);
+      .get(sha256);
     return found === null ? undefined : { fileName: found.file_name, selectId: found.select_id };
   }
 
@@ -204,10 +205,10 @@ export function createLibrary({
    */
   async function ingestNow(path: string, options: IngestOptions): Promise<IngestResult> {
     const inspected = statSync(path);
-    const photo = await inspectPhoto(path);
-    if (photo === undefined) return { status: "unsupported" };
+    const file = await identifyPhoto(path);
+    if (file === undefined) return { status: "unsupported" };
 
-    const duplicate = findDuplicate(photo);
+    const duplicate = findDuplicate(file.sha256);
     if (duplicate !== undefined) {
       // The photo is already here, so "already posted" applies to the select that holds it.
       const markedPosted = options.alreadyPosted === true && duplicate.selectId !== null;
@@ -216,6 +217,9 @@ export function createLibrary({
       }
       return { status: "duplicate", match: duplicate, markedPosted };
     }
+
+    const photo = await inspectPhoto(path, file);
+    if (photo === undefined) return { status: "unsupported" };
     if (!options.allowReexport) {
       const reexport = findReexport(photo);
       if (reexport !== undefined) return { status: "reexport", match: reexport };

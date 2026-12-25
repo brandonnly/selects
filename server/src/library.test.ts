@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
 } from "node:fs";
@@ -203,6 +204,29 @@ describe("duplicates", () => {
     expect(response.status).toBe(409);
     expect(await json(response)).toEqual({ status: "duplicate", message: "Already added as portrait.jpg." });
     expect(await library()).toHaveLength(1);
+  });
+
+  test("decodes no pixels of a duplicate, and hashes a new photo once", async () => {
+    let decodes = 0;
+    const count = () => void decodes++;
+    const hash = spyOn(Bun.CryptoHasher.prototype, "digest");
+    const cost = async (name: FixtureName, options = {}) => {
+      decodes = 0;
+      hash.mockClear();
+      const { status } = await upload(name, options);
+      return { status, decoded: decodes > 0, hashes: hash.mock.calls.length };
+    };
+    sharp.queue.on("change", count);
+    try {
+      for (const name of ["portrait", "square", "landscape"] as const) {
+        expect(await cost(name)).toEqual({ status: 201, decoded: true, hashes: 1 });
+        expect(await cost(name)).toEqual({ status: 409, decoded: false, hashes: 1 });
+        expect(await cost(name, { alreadyPosted: true })).toEqual({ status: 409, decoded: false, hashes: 1 });
+      }
+    } finally {
+      sharp.queue.off("change", count);
+      hash.mockRestore();
+    }
   });
 
   test("holds a likely re-export for review instead of adding it", async () => {
@@ -469,6 +493,31 @@ describe("the inbox", () => {
     expect(readdirSync(inbox()).filter((name) => name !== "rejected")).toEqual([]);
     const original = await request(`/api/selects/${select?.id}/original`);
     expect(Buffer.from(await original.arrayBuffer()).equals(readFileSync(fixtures.landscape))).toBe(true);
+  });
+
+  test("leaves a photo replaced after it is hashed for the next scan, which takes the new one", async () => {
+    const path = drop("portrait");
+    const replacement = join(dataDir, "replacement");
+    copyFileSync(fixtures.square, replacement);
+    const digest = Bun.CryptoHasher.prototype.digest;
+    const hash = spyOn(Bun.CryptoHasher.prototype, "digest").mockImplementationOnce(function (
+      this: Bun.CryptoHasher,
+    ) {
+      renameSync(replacement, path);
+      return Reflect.apply(digest, this, ["hex"]);
+    } as typeof digest);
+
+    try {
+      expect(await scan()).toEqual({ added: 0, rejected: 0 });
+    } finally {
+      hash.mockRestore();
+    }
+    expect(await library()).toEqual([]);
+    expect(readdirSync(join(dataDir, "originals"))).toEqual([]);
+    expect(readdirSync(join(dataDir, "thumbnails"))).toEqual([]);
+
+    expect(await scan()).toEqual({ added: 1, rejected: 0 });
+    expect(await library()).toMatchObject([{ format: "png", width: 900, height: 900 }]);
   });
 
   test("moves unsupported and duplicate files to rejected, with their reasons", async () => {

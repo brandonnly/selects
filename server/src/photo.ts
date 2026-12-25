@@ -39,8 +39,10 @@ export type Photo = CaptureData & {
   phash: string;
 };
 
-/** Reads a photo file, or returns undefined when it is not a readable JPEG, PNG or TIFF. */
-export async function inspectPhoto(path: string): Promise<Photo | undefined> {
+type PhotoFile = Pick<Photo, "format" | "width" | "height" | "bytes" | "sha256">;
+
+/** Reads a photo's header and hashes its bytes, or returns undefined when it is not a JPEG, PNG or TIFF. */
+export async function identifyPhoto(path: string): Promise<PhotoFile | undefined> {
   let metadata: Metadata;
   try {
     metadata = await sharp(path).metadata();
@@ -50,6 +52,20 @@ export async function inspectPhoto(path: string): Promise<Photo | undefined> {
   const format = FORMATS.find((f) => f === metadata.format);
   if (format === undefined) return undefined;
 
+  return {
+    format,
+    width: metadata.autoOrient.width,
+    height: metadata.autoOrient.height,
+    bytes: Bun.file(path).size,
+    sha256: await sha256(path),
+  };
+}
+
+/** Reads a photo file, or returns undefined when it is not a readable JPEG, PNG or TIFF. */
+export async function inspectPhoto(path: string, identified?: PhotoFile): Promise<Photo | undefined> {
+  const file = identified ?? (await identifyPhoto(path));
+  if (file === undefined) return undefined;
+
   let phash: string;
   try {
     phash = await perceptualHash(path);
@@ -58,16 +74,7 @@ export async function inspectPhoto(path: string): Promise<Photo | undefined> {
     return undefined;
   }
 
-  const file = Bun.file(path);
-  return {
-    format,
-    width: metadata.autoOrient.width,
-    height: metadata.autoOrient.height,
-    bytes: file.size,
-    sha256: await sha256(path),
-    phash,
-    ...(await readCaptureData(path)),
-  };
+  return { ...file, phash, ...(await readCaptureData(path)) };
 }
 
 /** Writes a JPEG thumbnail, upright and in sRGB, no larger than 640 px on its long side. */
