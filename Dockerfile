@@ -23,8 +23,11 @@ RUN bun run build
 
 # The server's production dependencies for the target platform. They are installed on the build
 # machine's platform with --os and --cpu choosing sharp's binaries, so nothing runs emulated.
-# The image is glibc, so sharp's musl builds, which would never load, are removed. /volume/data
-# becomes the volume's mount point, owned by the image's user so a new named volume is writable.
+# The image is glibc, so sharp's musl builds, which would never load, are removed. So are
+# TypeScript and the type packages: Bun installs them as elysia's optional peers, and nothing
+# reads them at run time. All of it goes in the install's own RUN, or the layer would keep it.
+# /volume/data becomes the volume's mount point, owned by the image's user so a new named volume
+# is writable.
 FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS deps
 ARG TARGETARCH
 WORKDIR /src
@@ -38,6 +41,8 @@ RUN case "$TARGETARCH" in \
     esac \
     && bun install --frozen-lockfile --production --filter @selects/server --os=linux --cpu="$cpu" \
     && rm -rf node_modules/.bun/@img+sharp-linuxmusl-* node_modules/.bun/@img+sharp-libvips-linuxmusl-* \
+    && rm -rf node_modules/.bun/typescript@* node_modules/.bun/@typescript+* \
+      node_modules/.bun/@types+* node_modules/.bun/bun-types@* node_modules/.bun/undici-types@* \
     && mkdir -p /volume/data
 
 FROM ${BUN_IMAGE}
