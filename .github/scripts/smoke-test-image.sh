@@ -81,6 +81,9 @@ docker image inspect --format '{{json .Config.Env}}' "$image" | grep -q 'INSTAGR
   fail "the image sets INSTAGRAM_API; it must leave it unset, which is fake mode"
 docker image inspect --format '{{json .Config.Volumes}}' "$image" | grep -q '"/data"' || fail "/data is not a volume"
 check "the image runs as bun, declares /data and leaves INSTAGRAM_API unset"
+docker image inspect --format '{{json .Config.Healthcheck}}' "$image" |
+  jq --exit-status '.StartInterval == 1000000000' >/dev/null || fail "the image does not check its health every second while it starts"
+check "the image checks its health every second while it starts"
 
 # Without a password.
 start "$open" 3000

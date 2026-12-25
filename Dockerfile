@@ -73,7 +73,7 @@ USER bun
 
 # The image has no curl, and bash is far lighter to start than Bun. /api/health answers without
 # the optional password, saying only whether the app is up.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
   CMD ["bash", "-c", "\
     exec 3<>/dev/tcp/127.0.0.1/${PORT:-3000} \
     && printf 'GET /api/health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 \
