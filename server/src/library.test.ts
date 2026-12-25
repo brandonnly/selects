@@ -524,6 +524,15 @@ describe("the inbox", () => {
       expect(await library()).toMatchObject([{ format: "png", width: 900, height: 900 }]);
     });
 
+    test("is not refused as a duplicate of the photo it replaced", async () => {
+      await upload("portrait");
+
+      expect(await scanWhileReplaced()).toEqual({ added: 0, rejected: 0 });
+      expect(await rejections()).toEqual([]);
+
+      expect(await scan()).toEqual({ added: 1, rejected: 0 });
+    });
+
     test("is not refused for what a mix of the two files looks like", async () => {
       await upload("square");
 

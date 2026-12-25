@@ -205,7 +205,11 @@ export function createLibrary({
    */
   async function ingestNow(path: string, options: IngestOptions): Promise<IngestResult> {
     const inspected = statSync(path);
+    const checkUnchanged = () => {
+      if (!sameFile(inspected, statSync(path))) throw new Error("The file changed while it was being read");
+    };
     const file = await identifyPhoto(path);
+    checkUnchanged();
     if (file === undefined) return { status: "unsupported" };
 
     const duplicate = findDuplicate(file.sha256);
@@ -219,7 +223,7 @@ export function createLibrary({
     }
 
     const photo = await inspectPhoto(path, file);
-    if (!sameFile(inspected, statSync(path))) throw new Error("The file changed while it was being read");
+    checkUnchanged();
     if (photo === undefined) return { status: "unsupported" };
     if (!options.allowReexport) {
       const reexport = findReexport(photo);
