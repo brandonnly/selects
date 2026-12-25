@@ -6,6 +6,7 @@ import { type Bucket, BucketError } from "./bucket";
 import type { CaptionStore } from "./caption-store";
 import { buildCaption, checkCaption, type LimitCheck } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
+import { createCleanupWaits } from "./cleanup-waits";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
 import { createFailureLog } from "./failure-log";
@@ -320,7 +321,10 @@ export function createPublisher(options: PublisherOptions) {
     return run;
   };
 
-  /** Frames on the cleanup record that could not be deleted. They are tried again on every run. */
+  /** When each key on the cleanup record that could not be deleted is tried again. */
+  const waits = createCleanupWaits(clock);
+
+  /** What the log has said of the keys that could not be deleted. */
   const undeleted = createFailureLog({
     failed: (count, reason) =>
       count === 1
@@ -328,6 +332,12 @@ export function createPublisher(options: PublisherOptions) {
         : `${count} frames could not be deleted from the bucket; they will be tried again: ${reason}`,
     over: "The frames that could not be deleted from the bucket are now gone.",
   });
+
+  /** Says what changed, for the keys not asked about again too: one refusal can stand for them. */
+  const sayUndeleted = () => {
+    for (const [key, reason] of waits.reasons()) undeleted.failed(key, reason);
+    undeleted.say();
+  };
 
   const toGallery = () => (options.galleryWanted?.() ? 1 : 0);
 
@@ -764,7 +774,7 @@ export function createPublisher(options: PublisherOptions) {
           options.mode,
         );
         await deleteObject(key);
-        undeleted.say();
+        sayUndeleted();
       });
 
       const containerId = await api.createContainer(token, userId, {
@@ -843,12 +853,12 @@ export function createPublisher(options: PublisherOptions) {
       .immediate();
     if (key === undefined) return;
     await deleteObject(key);
-    undeleted.say();
+    sayUndeleted();
   }
 
   /**
    * Deletes an object in the cleanup record, and takes it off the record once it is gone. The
-   * caller has `undeleted` say what failed.
+   * caller says what failed.
    */
   async function deleteObject(key: string): Promise<void> {
     if ("missing" in options.bucket) return;
@@ -856,9 +866,12 @@ export function createPublisher(options: PublisherOptions) {
       await options.bucket.delete(key);
       db.query("DELETE FROM bucket_cleanup WHERE key = ?").run(key);
       undeleted.ended(key);
+      waits.deleted();
     } catch (error) {
       // Its own message, which carries no key or link: every bucket error is of one kind.
-      undeleted.failed(key, asFailure(error, undefined).message);
+      const reason = asFailure(error, undefined).message;
+      undeleted.failed(key, reason);
+      waits.refused(key, reason, error instanceof BucketError ? error.bucketWide : undefined);
     }
   }
 
@@ -973,11 +986,16 @@ export function createPublisher(options: PublisherOptions) {
       .query<{ key: string }, [string]>(
         "SELECT key FROM bucket_cleanup WHERE mode IS NULL OR mode = ? ORDER BY added_at, key",
       )
-      .all(options.mode);
+      .all(options.mode)
+      .map(({ key }) => key);
     // One the gallery deleted meanwhile is off the record, and is not tried here again.
-    undeleted.keepOnly(discarded.map(({ key }) => key));
-    for (const { key } of discarded) await serially(() => deleteObject(key));
-    undeleted.say();
+    undeleted.keepOnly(discarded);
+    for (const key of waits.startRun(discarded)) {
+      await serially(async () => {
+        if (waits.isDue(key)) await deleteObject(key);
+      });
+    }
+    sayUndeleted();
   }
 
   /** How what would be sent now differs from what the owner confirmed. */
@@ -1076,8 +1094,8 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /**
-     * Runs the retries that are due, and deletes frames left in the bucket. Called on a timer; a
-     * call while an earlier run is still working joins that run.
+     * Runs the retries that are due, and deletes what is left in the bucket and due. Called on a
+     * timer; a call while an earlier run is still working joins that run.
      */
     runDue(): Promise<void> {
       if (running !== undefined) return running;

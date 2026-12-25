@@ -53,7 +53,19 @@ export class BucketError extends Error {
   override name = "BucketError";
   /** The request was given up on, and may still finish at the bucket. */
   timedOut = false;
+  /** Set when the failure is about the bucket, so a request for another key would fail alike. */
+  bucketWide?: "no-permission" | "no-answer";
 }
+
+/** The codes that say so: S3's own, then those of Bun's client. Any other may be about the key. */
+const BUCKET_WIDE = new Map<string, BucketError["bucketWide"]>([
+  ["AccessDenied", "no-permission"],
+  ["InvalidAccessKeyId", "no-permission"],
+  ["SignatureDoesNotMatch", "no-permission"],
+  ["Unauthorized", "no-permission"],
+  ["ConnectionRefused", "no-answer"],
+  ["ConnectionClosed", "no-answer"],
+]);
 
 /** The bucket through Bun's built-in S3 client (ADR 0002). */
 export function createBucket(
@@ -76,6 +88,7 @@ export function createBucket(
       timer = setTimeout(() => {
         const error = new BucketError(`The bucket did not answer in time to ${what}.`);
         error.timedOut = true;
+        error.bucketWide = "no-answer";
         reject(error);
       }, timeoutMs);
     });
@@ -84,7 +97,11 @@ export function createBucket(
     } catch (error) {
       if (error instanceof BucketError) throw error;
       const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
-      throw new BucketError(`The bucket refused to ${what}${/^\w+$/.test(code) ? ` (${code})` : ""}.`);
+      const refused = new BucketError(
+        `The bucket refused to ${what}${/^\w+$/.test(code) ? ` (${code})` : ""}.`,
+      );
+      refused.bucketWide = BUCKET_WIDE.get(code);
+      throw refused;
     } finally {
       clearTimeout(timer);
     }
