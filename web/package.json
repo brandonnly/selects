@@ -20,6 +20,9 @@
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
+    "@fontsource/eb-garamond": "5.3.1",
+    "@fontsource/inter": "5.3.1",
+    "@ibm/plex-mono": "2.5.0",
     "@selects/server": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.4.4",

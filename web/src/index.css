@@ -2,13 +2,16 @@
 @import "shadcn/tailwind.css";
 /* The only source of colors and radius: see brand/tokens/README.md. */
 @import "../../brand/tokens/selects.css";
+@import "./fonts.css";
+@import "@fontsource/eb-garamond/400.css";
+@import "@fontsource/inter/400.css";
 
 @custom-variant dark (&:is(.dark *));
 
 /* Maps the token variables to Tailwind utilities. No values are defined here. */
 @theme inline {
-  --font-serif: Garamond, Georgia, serif;
-  --font-mono: Plex, monospace;
+  --font-serif: "EB Garamond", Georgia, serif;
+  --font-mono: "IBM Plex Mono", monospace;
   --font-sans: Inter, system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -101,21 +104,6 @@
   border-color: var(--foreground);
 }
 
-@font-face {
-  font-family: Garamond;
-  src: url("../../server/fonts/eb-garamond/EBGaramond-Regular.ttf");
-  font-display: swap;
-}
-@font-face {
-  font-family: Plex;
-  src: url("../../server/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf");
-  font-display: swap;
-}
-@font-face {
-  font-family: Inter;
-  src: url("../../server/fonts/inter/Inter-Regular.ttf");
-  font-display: swap;
-}
 @layer base {
   html {
     scroll-padding-block: 1rem calc(7rem + env(safe-area-inset-bottom));
