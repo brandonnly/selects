@@ -254,7 +254,7 @@ describe("the schedule", () => {
   });
 });
 
-test("the first tick after a long stop checks the pool once, counting it, and tells it is low once", async () => {
+test("the first tick after a long stop counts the pool once for notices, reads it once to plan, and tells it is low once", async () => {
   await addSelect("portrait");
   await send("PUT", "/api/notifications/webhook", { url: "https://example.invalid/hook" });
   await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 0 });
@@ -262,12 +262,13 @@ test("the first tick after a long stop checks the pool once, counting it, and te
   const pools: string[] = [];
   const query = db.query.bind(db);
   spyOn(db, "query").mockImplementation(((sql: string) => {
-    if (/^SELECT (id|COUNT\(\*\) AS n) FROM \(/.test(sql)) pools.push(sql.slice(0, 15));
+    const read = /^SELECT (id|\*|COUNT\(\*\) AS n) FROM \(/.exec(sql);
+    if (read !== null) pools.push(read[1] as string);
     return query(sql);
   }) as typeof db.query);
   clock.advance(29 * 24 * 60 * 60 * 1000);
   await app.scheduler.tick();
-  expect(pools).toEqual(["SELECT COUNT(*)"]);
+  expect(pools).toEqual(["COUNT(*) AS n", "*"]);
   expect((await request("/api/schedule")).body.history).toHaveLength(20);
   const { recent } = (await request("/api/notifications")).body;
   expect(recent).toEqual([expect.objectContaining({ event: "pool", outcome: "would-send" })]);
