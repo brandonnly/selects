@@ -216,7 +216,7 @@ describe("a preview of unsaved settings", () => {
   };
   const time = new Date("2026-01-01T00:00:00Z");
   const age = () => utimesSync(originalPath(), time, time);
-  /** Ruins the pixels and leaves the header, size and time: only a new decode would notice. */
+  /** Ruins the pixels and leaves the header, size and modified time. */
   const ruinPixels = () => {
     const bytes = readFileSync(originalPath());
     writeFileSync(originalPath(), bytes.fill(0, Math.floor(bytes.length / 2)));
@@ -226,16 +226,29 @@ describe("a preview of unsaved settings", () => {
     request(`/api/selects/${id}/frame?${query}`, { signal });
   const bytes = async (response: Response) => Buffer.from(await response.arrayBuffer());
   let log: ReturnType<typeof spyOn>;
+  /** Originals decoded: whole images read from a file, not from memory. */
+  let decodes: number;
+  let decoding: ReturnType<typeof spyOn>;
   beforeEach(() => {
     log = spyOn(console, "error").mockImplementation(() => {});
+    const { toBuffer } = sharp.prototype;
+    decoding = spyOn(sharp.prototype, "toBuffer").mockImplementation(function (
+      this: { options: { input: { file?: string } } },
+      ...options: unknown[]
+    ) {
+      if (this.options.input.file !== undefined) decodes++;
+      return toBuffer.apply(this, options);
+    });
   });
-  afterEach(() => log.mockRestore());
+  afterEach(() => {
+    decoding.mockRestore();
+    log.mockRestore();
+  });
 
   test("decodes the original once for every setting tried on it", async () => {
     const id = await addSelect("square");
-    age();
+    decodes = 0;
     const first = await bytes(await frame(id, draft));
-    ruinPixels();
 
     for (const change of ["border=120", "color=dark", "typeface=space-mono", "fields=iso", "width=480"]) {
       const query = new URLSearchParams(draft);
@@ -244,6 +257,7 @@ describe("a preview of unsaved settings", () => {
       expect((await frame(id, String(query))).status).toBe(200);
     }
     expect((await bytes(await frame(id, draft))).equals(first)).toBe(true);
+    expect(decodes).toBe(1);
   });
 
   test.each([
@@ -255,11 +269,11 @@ describe("a preview of unsaved settings", () => {
     "width=720&fields=camera",
   ])("is alone in that: %p decodes the original", async (query) => {
     const id = await addSelect("square");
-    age();
     expect((await frame(id, draft)).status).toBe(200);
-    ruinPixels();
+    decodes = 0;
 
-    expect((await frame(id, query)).status).toBe(404);
+    expect((await frame(id, query)).status).toBe(200);
+    expect(decodes).toBe(1);
   });
 
   test("decodes a changed original again", async () => {
@@ -285,7 +299,6 @@ describe("a preview of unsaved settings", () => {
       .png()
       .toBuffer();
     writeFileSync(originalPath(), half);
-    age();
     const centre = async (color: string, width: number) => {
       const query = draft.replace("light", color).replace("720", String(width));
       const image = sharp(await bytes(await frame(id, query)));
@@ -294,9 +307,10 @@ describe("a preview of unsaved settings", () => {
       return [...data.subarray(at, at + 3)];
     };
     const exact = [await centre("light", 1440), await centre("dark", 1440)];
+    decodes = 0;
     const light = await centre("light", 720);
-    ruinPixels();
     const dark = await centre("dark", 720);
+    expect(decodes).toBe(1);
 
     for (const [i, draftColor] of [light, dark].entries())
       for (const [c, value] of draftColor.entries())
@@ -322,7 +336,7 @@ describe("a preview of unsaved settings", () => {
 
   test("given up on during the decode is not drawn, and the next one uses that decode", async () => {
     const id = await addSelect("square");
-    age();
+    decodes = 0;
     const gone = new AbortController();
     const dropped = frame(id, draft, gone.signal);
     // The decode has started by the next turn of the event loop.
@@ -330,9 +344,10 @@ describe("a preview of unsaved settings", () => {
     gone.abort();
     expect((await dropped).status).toBe(404);
     expect(log).not.toHaveBeenCalled();
-    ruinPixels();
+    expect(decodes).toBe(1);
 
     expect((await frame(id, draft)).status).toBe(200);
+    expect(decodes).toBe(1);
   });
 
   test("that failed is tried again", async () => {
