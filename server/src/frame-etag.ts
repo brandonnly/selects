@@ -14,6 +14,7 @@ export type FrameInputs = {
   source: FrameSource;
   settings: FrameSettings;
   width: number | undefined;
+  draft: boolean;
   renderer: Pick<FrameRenderer, "fontOverride">;
   dataDir: string;
 };
@@ -23,7 +24,14 @@ export type FrameInputs = {
  * Undefined when the original is missing or a file cannot be looked at: rendering then finds
  * out what is wrong.
  */
-export function frameEtag({ source, settings, width, renderer, dataDir }: FrameInputs): string | undefined {
+export function frameEtag({
+  source,
+  settings,
+  width,
+  draft,
+  renderer,
+  dataDir,
+}: FrameInputs): string | undefined {
   try {
     const original = fileVersion(source.path);
     if (original === null) return undefined;
@@ -34,6 +42,7 @@ export function frameEtag({ source, settings, width, renderer, dataDir }: FrameI
       original,
       settings,
       width,
+      draft,
       font: font && { ...font, file: fileVersion(join(dataDir, OVERRIDE_DIR, font.fileName)) },
     };
     return `"${createHash("sha256").update(JSON.stringify(inputs)).digest("hex").slice(0, 32)}"`;
@@ -43,7 +52,7 @@ export function frameEtag({ source, settings, width, renderer, dataDir }: FrameI
 }
 
 /** The size and time of a file, so another file of the same name counts as a change. */
-function fileVersion(path: string) {
+export function fileVersion(path: string) {
   const stats = statSync(path, { throwIfNoEntry: false });
   return stats === undefined ? null : { bytes: stats.size, changed: stats.mtimeMs };
 }

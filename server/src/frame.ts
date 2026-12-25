@@ -1,5 +1,7 @@
-import sharp, { type OverlayOptions } from "sharp";
+import sharp, { type OverlayOptions, type Sharp } from "sharp";
 import type { PublishedCapture } from "./capture";
+import { createDraftPhotos } from "./draft-photos";
+import { fileVersion } from "./frame-etag";
 import { createFontSource, type PathCommand, type Typeface, type TypefaceId } from "./typefaces";
 
 /** The fields that can print on a frame, in the order they print. */
@@ -130,6 +132,10 @@ const SPARE_ABOVE = 0.4;
 const JPEG_QUALITY = 92;
 /** Renders at once. Each decodes a whole original, so more would stack up memory. */
 const MAX_RENDERS = 2;
+/** The widest preview drawn from a kept photo. A wider one decodes the original. */
+const MAX_DRAFT_WIDTH = 720;
+const DRAFT_PHOTO_BYTES = 24 * 1024 * 1024;
+const DRAFT_PHOTO_IDLE_MS = 2 * 60 * 1000;
 
 const COLORS = {
   light: { background: "#ffffff", text: "#444444" },
@@ -145,6 +151,8 @@ export type FrameSource = { path: string; capture: PublishedCapture };
 export type RenderOptions = {
   /** Scales the finished frame down to this width, for a preview. Default: full size. */
   width?: number;
+  /** Settings still being tried out: a small preview may be drawn from a kept, reduced photo. */
+  draft?: boolean;
   /** Aborted when nobody wants the frame any more: a render still waiting its turn is skipped. */
   signal?: AbortSignal;
 };
@@ -171,7 +179,7 @@ function layout(photo: { width: number; height: number }, border: number) {
 }
 
 /** The line of metadata as filled outlines, so it renders the same on any machine. */
-function textSvg(text: string, font: Typeface, color: string, border: number): string {
+function textPath(text: string, font: Typeface, color: string, border: number): string {
   const room = FRAME_WIDTH - 2 * Math.max(border, TEXT_MARGIN);
   const natural = font.width(text, TEXT_SIZE);
   const size = natural > room ? (TEXT_SIZE * room) / natural : TEXT_SIZE;
@@ -180,7 +188,11 @@ function textSvg(text: string, font: Typeface, color: string, border: number): s
   // The baseline that centres the font's ascender-to-descender height in the band.
   const baseline = TEXT_BAND / 2 + ((font.ascender + font.descender) / 2) * scale;
   const outline = font.outline(text, (FRAME_WIDTH - width) / 2, baseline, size);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME_WIDTH}" height="${TEXT_BAND}"><path d="${pathData(outline)}" fill="${color}"/></svg>`;
+  return `<path d="${pathData(outline)}" fill="${color}"/>`;
+}
+
+function textSvg(path: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME_WIDTH}" height="${TEXT_BAND}">${path}</svg>`;
 }
 
 /**
@@ -207,6 +219,7 @@ function pathData(commands: PathCommand[]): string {
 export function createFrameRenderer({ dataDir }: { dataDir: string }) {
   const fonts = createFontSource(dataDir);
   const turn = turns(MAX_RENDERS);
+  const draftPhotos = createDraftPhotos({ maxBytes: DRAFT_PHOTO_BYTES, idleMs: DRAFT_PHOTO_IDLE_MS });
   return {
     /** The font file in the data folder that overrides the typeface setting, if there is one. */
     fontOverride: () => fonts.override(),
@@ -215,6 +228,10 @@ export function createFrameRenderer({ dataDir }: { dataDir: string }) {
       await turn.take();
       try {
         if (options.signal?.aborted) throw new Error("The frame was given up on before its turn");
+        const { width, draft, signal } = options;
+        if (draft && width !== undefined && width <= MAX_DRAFT_WIDTH) {
+          return await renderDraft(source, settings, width, signal);
+        }
         return await renderFrame(source, settings, options);
       } finally {
         turn.give();
@@ -233,28 +250,15 @@ export function createFrameRenderer({ dataDir }: { dataDir: string }) {
     const original = sharp(source.path).rotate();
     const { autoOrient } = await original.metadata();
     const place = layout(autoOrient, border);
-    const photo = await original
-      .resize(place.photo.width, place.photo.height, { fit: "fill" })
-      // Converts from the original's own profile, so wide-gamut colors survive. Naming the
-      // sRGB profile is what converts a 16-bit original; the finished frame carries no profile.
-      .toColourspace("srgb")
-      .withIccProfile("srgb")
+    const photo = await upright(original, place.photo)
       .flatten({ background: colors.background })
       .png({ compressionLevel: 0 })
       .toBuffer();
 
     const layers: OverlayOptions[] = [{ input: photo, left: place.photo.left, top: place.photo.top }];
-    const line = frameText(source.capture, settings);
-    const font = fonts.font(settings.typeface, line);
-    // A character the font lacks is left out, where it would print as an empty box.
-    const text = [...line]
-      .filter((character) => font.hasGlyph(character))
-      .join("")
-      .replace(/ {2,}/g, " ")
-      .trim();
-    if (text !== "") {
-      const svg = textSvg(text, font, colors.text, border);
-      layers.push({ input: Buffer.from(svg), left: 0, top: place.textTop });
+    const text = textLine(source.capture, settings, border);
+    if (text !== undefined) {
+      layers.push({ input: Buffer.from(textSvg(text)), left: 0, top: place.textTop });
     }
 
     const frame = sharp({
@@ -270,6 +274,80 @@ export function createFrameRenderer({ dataDir }: { dataDir: string }) {
       .jpeg({ quality: JPEG_QUALITY })
       .toBuffer();
   }
+
+  function textLine(capture: PublishedCapture, settings: FrameSettings, border: number): string | undefined {
+    const line = frameText(capture, settings);
+    const font = fonts.font(settings.typeface, line);
+    // A character the font lacks is left out, where it would print as an empty box.
+    const text = [...line]
+      .filter((character) => font.hasGlyph(character))
+      .join("")
+      .replace(/ {2,}/g, " ")
+      .trim();
+    return text === "" ? undefined : textPath(text, font, COLORS[settings.color].text, border);
+  }
+
+  async function renderDraft(
+    source: FrameSource,
+    settings: FrameSettings,
+    width: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Buffer> {
+    const { background } = COLORS[settings.color];
+    const border = Math.max(0, Math.min(MAX_BORDER, Math.round(settings.border)));
+
+    // Looked at before the original is read, so a file replaced meanwhile is never kept as the new one.
+    const version = fileVersion(source.path);
+    const original = sharp(source.path).rotate();
+    const { autoOrient, hasAlpha } = await original.metadata();
+    const largest = layout(autoOrient, 0).photo;
+    const size = {
+      width: Math.min(largest.width, autoOrient.width),
+      height: Math.min(largest.height, autoOrient.height),
+    };
+    const channels = hasAlpha ? 4 : 3;
+    const key = JSON.stringify([source.path, version, size, channels]);
+    const photo = await draftPhotos.get(key, size.width * size.height * channels, () =>
+      upright(original, size).raw().toBuffer(),
+    );
+    if (signal?.aborted) throw new Error("The frame was given up on before it was drawn");
+
+    const place = layout(autoOrient, border);
+    const scale = width / FRAME_WIDTH;
+    const height = Math.round(FRAME_HEIGHT * scale);
+    const edge = (at: number, limit: number) => Math.min(limit, Math.round(at * scale));
+    const left = edge(place.photo.left, width - 1);
+    const top = edge(place.photo.top, height - 1);
+    const right = Math.max(left + 1, edge(place.photo.left + place.photo.width, width));
+    const bottom = Math.max(top + 1, edge(place.textTop, height));
+    const { data: frame, info } = await sharp(photo, { raw: { ...size, channels } })
+      .flatten({ background })
+      .resize(right - left, bottom - top, { fit: "fill" })
+      .extend({ left, top, right: width - right, bottom: height - bottom, background })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const text = textLine(source.capture, settings, border);
+    const band = Math.min(Math.ceil(TEXT_BAND * scale), height - bottom);
+    if (text !== undefined && band > 0) {
+      const view = `0 ${bottom / scale - place.textTop} ${FRAME_WIDTH} ${band / scale}`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${band}" viewBox="${view}">${text}</svg>`;
+      const line = await sharp(Buffer.from(svg)).flatten({ background }).raw().toBuffer();
+      line.copy(frame, bottom * width * info.channels);
+    }
+    return sharp(frame, { raw: info }).jpeg({ quality: JPEG_QUALITY }).toBuffer();
+  }
+}
+
+function upright(original: Sharp, size: { width: number; height: number }): Sharp {
+  return (
+    original
+      .resize(size.width, size.height, { fit: "fill" })
+      // Converts from the original's own profile, so wide-gamut colors survive. Naming the
+      // sRGB profile is what converts a 16-bit original; the finished frame carries no profile.
+      .toColourspace("srgb")
+      .withIccProfile("srgb")
+  );
 }
 
 /** Lets `limit` holders through at a time; the rest wait their turn in order. */

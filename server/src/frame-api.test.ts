@@ -207,6 +207,170 @@ describe("a select's frame", () => {
   });
 });
 
+describe("a preview of unsaved settings", () => {
+  const draft =
+    "width=720&border=64&color=light&typeface=inter&fields=camera,coordinates&coordinateFormat=dms";
+  const originalPath = () => {
+    const [name = ""] = readdirSync(join(dataDir, "originals"));
+    return join(dataDir, "originals", name);
+  };
+  const time = new Date("2026-01-01T00:00:00Z");
+  const age = () => utimesSync(originalPath(), time, time);
+  /** Ruins the pixels and leaves the header, size and modified time. */
+  const ruinPixels = () => {
+    const bytes = readFileSync(originalPath());
+    writeFileSync(originalPath(), bytes.fill(0, Math.floor(bytes.length / 2)));
+    age();
+  };
+  const frame = (id: string, query: string, signal?: AbortSignal) =>
+    request(`/api/selects/${id}/frame?${query}`, { signal });
+  const bytes = async (response: Response) => Buffer.from(await response.arrayBuffer());
+  let log: ReturnType<typeof spyOn>;
+  /** Originals decoded: whole images read from a file, not from memory. */
+  let decodes: number;
+  let decoding: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    log = spyOn(console, "error").mockImplementation(() => {});
+    const { toBuffer } = sharp.prototype;
+    decoding = spyOn(sharp.prototype, "toBuffer").mockImplementation(function (
+      this: { options: { input: { file?: string } } },
+      ...options: unknown[]
+    ) {
+      if (this.options.input.file !== undefined) decodes++;
+      return toBuffer.apply(this, options);
+    });
+  });
+  afterEach(() => {
+    decoding.mockRestore();
+    log.mockRestore();
+  });
+
+  test("decodes the original once for every setting tried on it", async () => {
+    const id = await addSelect("square");
+    decodes = 0;
+    const first = await bytes(await frame(id, draft));
+
+    for (const change of ["border=120", "color=dark", "typeface=space-mono", "fields=iso", "width=480"]) {
+      const query = new URLSearchParams(draft);
+      const [name = "", value = ""] = change.split("=");
+      query.set(name, value);
+      expect((await frame(id, String(query))).status).toBe(200);
+    }
+    expect((await bytes(await frame(id, draft))).equals(first)).toBe(true);
+    expect(decodes).toBe(1);
+  });
+
+  test.each([
+    "width=720",
+    "width=720&v=3",
+    "",
+    draft.replace("720", "1440"),
+    draft.replace("&border=64", ""),
+    "width=720&fields=camera",
+  ])("is alone in that: %p decodes the original", async (query) => {
+    const id = await addSelect("square");
+    expect((await frame(id, draft)).status).toBe(200);
+    decodes = 0;
+
+    expect((await frame(id, query)).status).toBe(200);
+    expect(decodes).toBe(1);
+  });
+
+  test("decodes a changed original again", async () => {
+    const id = await addSelect("square");
+    age();
+    const before = await bytes(await frame(id, draft));
+
+    ruinPixels();
+    utimesSync(originalPath(), time, new Date("2026-01-02T00:00:00Z"));
+    expect((await frame(id, draft)).status).toBe(404);
+
+    copyFileSync(fixtures.portraitReexport, originalPath());
+    age();
+    const replaced = await frame(id, draft);
+    expect(replaced.status).toBe(200);
+    expect((await bytes(replaced)).equals(before)).toBe(false);
+  });
+
+  test("shows a transparent photo on the color of its own frame, from one decode", async () => {
+    const id = await addSelect("square");
+    const background = { r: 200, g: 0, b: 0, alpha: 0.5 };
+    const half = await sharp({ create: { width: 900, height: 900, channels: 4, background } })
+      .png()
+      .toBuffer();
+    writeFileSync(originalPath(), half);
+    const centre = async (color: string, width: number) => {
+      const query = draft.replace("light", color).replace("720", String(width));
+      const image = sharp(await bytes(await frame(id, query)));
+      const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+      const at = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+      return [...data.subarray(at, at + 3)];
+    };
+    const exact = [await centre("light", 1440), await centre("dark", 1440)];
+    decodes = 0;
+    const light = await centre("light", 720);
+    const dark = await centre("dark", 720);
+    expect(decodes).toBe(1);
+
+    for (const [i, draftColor] of [light, dark].entries())
+      for (const [c, value] of draftColor.entries())
+        expect(Math.abs(value - (exact[i]?.[c] ?? 0))).toBeLessThanOrEqual(3);
+    expect(light[1]).toBeGreaterThan((dark[1] ?? 255) + 60);
+  });
+
+  test("leaves out a location hidden since the photo was kept", async () => {
+    const id = await addSelect("portrait");
+    const nowhere = draft.replace("camera,coordinates", "camera");
+    const located = await bytes(await frame(id, draft));
+
+    await request(`/api/selects/${id}/capture`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ edits: {}, locationHidden: true }),
+    });
+    const hidden = await bytes(await frame(id, draft));
+
+    expect(hidden.equals(located)).toBe(false);
+    expect(hidden.equals(await bytes(await frame(id, nowhere)))).toBe(true);
+  });
+
+  test("given up on during the decode is not drawn, and the next one uses that decode", async () => {
+    const id = await addSelect("square");
+    decodes = 0;
+    const gone = new AbortController();
+    const dropped = frame(id, draft, gone.signal);
+    // The decode has started by the next turn of the event loop.
+    await new Promise((resolve) => setImmediate(resolve));
+    gone.abort();
+    expect((await dropped).status).toBe(404);
+    expect(log).not.toHaveBeenCalled();
+    expect(decodes).toBe(1);
+
+    expect((await frame(id, draft)).status).toBe(200);
+    expect(decodes).toBe(1);
+  });
+
+  test("that failed is tried again", async () => {
+    const id = await addSelect("square");
+    age();
+    const whole = readFileSync(originalPath());
+    ruinPixels();
+    expect((await frame(id, draft)).status).toBe(404);
+    writeFileSync(originalPath(), whole);
+    age();
+
+    expect((await frame(id, draft)).status).toBe(200);
+  });
+
+  test("is gone with its select", async () => {
+    const id = await addSelect("square");
+    expect((await frame(id, draft)).status).toBe(200);
+    await request(`/api/selects/${id}`, { method: "DELETE" });
+
+    expect((await frame(id, draft)).status).toBe(404);
+  });
+});
+
 describe("a frame that cannot be rendered", () => {
   test("is not found when the original has gone from the data folder", async () => {
     const id = await addSelect("portrait");
