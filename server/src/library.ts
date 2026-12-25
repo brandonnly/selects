@@ -20,6 +20,7 @@ import {
   inspectPhoto,
   MIME_TYPES,
   type Photo,
+  sha256,
   writeThumbnail,
 } from "./photo";
 
@@ -71,6 +72,9 @@ export type IngestOptions = {
 
 type Match = { fileName: string; selectId: string | null };
 
+/** Lets the sender tell a photo it has just added, whose answer was lost, from an older one. */
+export type EarlierUpload = { select: Select; addedMsAgo: number };
+
 export type IngestResult =
   | { status: "added"; select: Select }
   | { status: "unsupported" }
@@ -80,7 +84,7 @@ export type IngestResult =
 export type UploadResult =
   | { status: "added"; select: Select }
   | { status: "unsupported"; message: string }
-  | { status: "duplicate"; message: string }
+  | { status: "duplicate"; message: string; earlier?: EarlierUpload }
   | { status: "reexport"; rejection: Rejection };
 
 export type AcceptResult = IngestResult | { status: "not-found" } | { status: "gone" };
@@ -360,6 +364,30 @@ export function createLibrary({
 
   let scanning: Promise<ScanResult> | undefined;
 
+  /** The upload that added the select a duplicate matches, when it had the same name. */
+  function earlierUpload(match: Match, fileName: string): { earlier: EarlierUpload } | undefined {
+    const found = match.selectId === null ? null : selectRow(match.selectId);
+    if (found === null || found.source !== "upload" || found.file_name !== fileName) return undefined;
+    return { earlier: { select: toSelect(found), addedMsAgo: Date.now() - Date.parse(found.added_at) } };
+  }
+
+  /** The rejection already holding this very upload: it arrives again when its answer was lost. */
+  async function heldAlready(
+    path: string,
+    options: { fileName: string; alreadyPosted: boolean },
+  ): Promise<Rejection | undefined> {
+    const held = db
+      .query<RejectionRow, [string, 0 | 1]>(
+        `SELECT * FROM rejections WHERE source = 'upload' AND reason = 'reexport'
+           AND file_name = ? AND already_posted = ?`,
+      )
+      .all(options.fileName, options.alreadyPosted ? 1 : 0);
+    for (const row of held) {
+      if (row.stored_path !== null && (await sameBytes(path, row.stored_path))) return toRejection(row);
+    }
+    return undefined;
+  }
+
   return {
     ingest,
 
@@ -399,24 +427,28 @@ export function createLibrary({
             message: result.markedPosted
               ? `${duplicateMessage(result.match)} Marked as already posted.`
               : duplicateMessage(result.match),
+            ...earlierUpload(result.match, options.fileName),
           };
-        case "reexport": {
-          mkdirSync(dirs.held, { recursive: true });
-          const held = join(dirs.held, randomUUID());
-          moveFile(path, held);
-          try {
-            const rejection = recordRejection(
-              { ...options, source: "upload", storedPath: held },
-              "reexport",
-              result.match,
-            );
-            return { status: "reexport", rejection };
-          } catch (error) {
-            // Unrecorded, a held file could never be reviewed.
-            rmSync(held, { force: true });
-            throw error;
-          }
-        }
+        case "reexport":
+          return serially(async () => {
+            const already = await heldAlready(path, options);
+            if (already !== undefined) return { status: "reexport", rejection: already };
+            mkdirSync(dirs.held, { recursive: true });
+            const held = join(dirs.held, randomUUID());
+            moveFile(path, held);
+            try {
+              const rejection = recordRejection(
+                { ...options, source: "upload", storedPath: held },
+                "reexport",
+                result.match,
+              );
+              return { status: "reexport", rejection };
+            } catch (error) {
+              // Unrecorded, a held file could never be reviewed.
+              rmSync(held, { force: true });
+              throw error;
+            }
+          });
       }
     },
 
@@ -616,6 +648,11 @@ function sameFile(then: Stats, now: Stats | undefined): boolean {
     now.mtimeMs === then.mtimeMs &&
     now.ctimeMs === then.ctimeMs
   );
+}
+
+async function sameBytes(a: string, b: string): Promise<boolean> {
+  if (!existsSync(b) || statSync(a).size !== statSync(b).size) return false;
+  return (await sha256(a)) === (await sha256(b));
 }
 
 /** What went wrong, without the message: a filesystem error's message carries the photo's path. */

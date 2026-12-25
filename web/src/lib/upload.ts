@@ -3,7 +3,8 @@ import type { UploadResult } from "@selects/server";
 export type UploadResponse =
   | UploadResult
   | { status: "too-large" | "empty"; message: string }
-  | { status: "failed"; message: string };
+  /** `lostAfterBytes` is set when the connection failed, and missing when the server answered. */
+  | { status: "failed"; message: string; lostAfterBytes?: number };
 
 /** The file types the picker offers. The server checks the contents, not the name. */
 export const ACCEPTED_FILES = "image/jpeg,image/png,image/tiff,.jpg,.jpeg,.png,.tif,.tiff";
@@ -31,6 +32,7 @@ export function uploadFile(
     request.responseType = "json";
     // A connection that stays open and moves nothing would otherwise hold its place for good.
     let stalled: ReturnType<typeof setTimeout>;
+    let sentBytes = 0;
     const watch = (ms: number) => {
       clearTimeout(stalled);
       stalled = setTimeout(() => request.abort(), ms);
@@ -38,13 +40,18 @@ export function uploadFile(
     watch(STALL_MS);
     request.upload.addEventListener("progress", (event) => {
       watch(STALL_MS);
+      sentBytes = event.loaded;
       if (event.lengthComputable) options.onProgress(event.loaded / event.total);
     });
     // Sent in full: the server is now reading the photo, which takes longer for a large file.
     request.upload.addEventListener("load", () => watch(READING_MS));
     request.addEventListener("loadend", () => clearTimeout(stalled));
     request.addEventListener("abort", () =>
-      resolve({ status: "failed", message: "Upload failed: the connection stalled." }),
+      resolve({
+        status: "failed",
+        message: "Upload failed: the connection stalled.",
+        lostAfterBytes: sentBytes,
+      }),
     );
     request.addEventListener("load", () => {
       const body = request.response as UploadResponse | null;
@@ -54,7 +61,7 @@ export function uploadFile(
       else resolve({ status: "failed", message: `Upload failed (${request.status}).` });
     });
     request.addEventListener("error", () =>
-      resolve({ status: "failed", message: "Upload failed: no connection." }),
+      resolve({ status: "failed", message: "Upload failed: no connection.", lostAfterBytes: sentBytes }),
     );
     request.send(file);
   });

@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -18,6 +19,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, fixtures as fixtureSpecs, generateFixtures, makePhoto } from "./fixtures";
+import { createLibrary } from "./library";
 import { migrations } from "./migrations";
 
 let fixtureDir: string;
@@ -418,6 +420,111 @@ describe("marking uploads as already posted", () => {
     );
 
     expect(select).toMatchObject({ alreadyPosted: true, inPool: false });
+  });
+});
+
+describe("an upload sent again because its answer was lost", () => {
+  const rejections = async () => json(await request("/api/rejections"));
+  const heldFiles = () => readdirSync(join(dataDir, "held"));
+
+  test("is told which select it added and how long ago, and stores the photo once", async () => {
+    const { select } = await json(await upload("portrait", { alreadyPosted: true }));
+    db.query("UPDATE selects SET added_at = ?").run(new Date(Date.now() - 90_000).toISOString());
+
+    const again = await upload("portrait", { alreadyPosted: true });
+
+    expect(again.status).toBe(409);
+    const { earlier, ...answer } = await json(again);
+    expect(answer).toEqual({
+      status: "duplicate",
+      message: "Already added as portrait.jpg. Marked as already posted.",
+    });
+    expect(earlier.select).toEqual({ ...select, addedAt: expect.any(String) });
+    expect(earlier.addedMsAgo).toBeGreaterThanOrEqual(90_000);
+    expect(earlier.addedMsAgo).toBeLessThan(100_000);
+    expect(await library()).toHaveLength(1);
+    expect(readdirSync(join(dataDir, "originals"))).toHaveLength(1);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
+  });
+
+  test("is told of no select added under another name, by the inbox, or deleted since", async () => {
+    const { select } = await json(await upload("portrait"));
+    expect(await json(await upload("portrait", { as: "copy.jpg" }))).not.toHaveProperty("earlier");
+
+    db.query("UPDATE selects SET source = 'inbox'").run();
+    expect(await json(await upload("portrait"))).not.toHaveProperty("earlier");
+
+    db.query("UPDATE selects SET source = 'upload'").run();
+    await request(`/api/selects/${select.id}`, { method: "DELETE" });
+    expect(await json(await upload("portrait"))).not.toHaveProperty("earlier");
+  });
+
+  test("holds a likely re-export once", async () => {
+    await upload("portrait");
+    const first = await json(await upload("portraitReexport"));
+
+    const again = await upload("portraitReexport");
+
+    expect(again.status).toBe(202);
+    expect(await json(again)).toEqual(first);
+    expect(await rejections()).toEqual([first.rejection]);
+    expect(heldFiles()).toHaveLength(1);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
+  });
+
+  test("holds a likely re-export once when two sends of it overlap", async () => {
+    await upload("portrait");
+    const sameSize = readFileSync(fixtures.portraitReexport);
+    sameSize[sameSize.length - 3] = (sameSize.at(-3) as number) ^ 1;
+    const name = basename(fixtures.portraitReexport);
+    const library = createLibrary({ db, dataDir });
+    const send = (file: string, bytes: Uint8Array) => {
+      const path = join(dataDir, file);
+      writeFileSync(path, bytes);
+      return library.addUpload(path, { fileName: name, alreadyPosted: false });
+    };
+    expect((await send("first", sameSize)).status).toBe("reexport");
+
+    const bytes = readFileSync(fixtures.portraitReexport);
+    const open = Bun.file;
+    const slowHeldFiles = spyOn(Bun, "file").mockImplementation(((path: string) => {
+      const file = open(path);
+      if (!path.startsWith(join(dataDir, "held"))) return file;
+      const stream = async function* () {
+        await Bun.sleep(500);
+        yield* file.stream();
+      };
+      return { stream };
+    }) as unknown as typeof Bun.file);
+    const answers = await Promise.all(["a", "b", "c"].map((file) => send(file, bytes))).finally(() =>
+      slowHeldFiles.mockRestore(),
+    );
+
+    expect(new Set(answers.map((answer) => answer.status === "reexport" && answer.rejection.id)).size).toBe(
+      1,
+    );
+    expect(await rejections()).toHaveLength(2);
+    expect(heldFiles()).toHaveLength(2);
+  });
+
+  test("holds a re-export again when its bytes, name or mark differ", async () => {
+    await upload("portrait");
+    const other = join(fixtureDir, "other-export.jpg");
+    await sharp(fixtures.portraitReexport).keepMetadata().jpeg({ quality: 60 }).toFile(other);
+    const send = (path: string, query: string) =>
+      request(`/api/uploads?${query}`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: readFileSync(path),
+      });
+
+    await send(fixtures.portraitReexport, "name=export.jpg");
+    await send(other, "name=export.jpg");
+    await send(fixtures.portraitReexport, "name=second.jpg");
+    await send(fixtures.portraitReexport, "name=export.jpg&alreadyPosted=true");
+
+    expect(await rejections()).toHaveLength(4);
+    expect(heldFiles()).toHaveLength(4);
   });
 });
 
