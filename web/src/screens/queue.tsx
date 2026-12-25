@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
+import { pollWhileVisible } from "@/lib/polling";
 import { describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
@@ -82,11 +83,10 @@ export function QueueScreen() {
   useEffect(() => {
     void loadSchedule();
     void loadQueue();
-    const timer = setInterval(() => {
+    return pollWhileVisible(() => {
       void loadSchedule();
       void loadQueue();
     }, POLL_MS);
-    return () => clearInterval(timer);
   }, [loadSchedule, loadQueue]);
 
   const changeQueue = (next: QueueView) => {

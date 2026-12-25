@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
+import { pollWhileVisible } from "@/lib/polling";
 import { describePost } from "@/lib/posts";
 
 /** How often a post being published is checked on. */
@@ -50,13 +51,15 @@ export function PostNow({
   const sentId = state.step === "sent" && isPending(state.post) ? state.post.id : undefined;
   useEffect(() => {
     if (sentId === undefined) return;
-    const timer = setInterval(async () => {
+    // A return can ask while a tick's answer is still on its way: once settled, a late one is ignored.
+    let settled = false;
+    return pollWhileVisible(async () => {
       const { data } = await api.posts({ id: sentId }).get();
-      if (!live.current || !data || !("state" in data)) return;
+      if (settled || !live.current || !data || !("state" in data)) return;
+      settled = !isPending(data);
       setState({ step: "sent", post: data });
-      if (!isPending(data)) posted.current();
+      if (settled) posted.current();
     }, POLL_MS);
-    return () => clearInterval(timer);
   }, [sentId]);
 
   // Only the newest preview asked for is shown.

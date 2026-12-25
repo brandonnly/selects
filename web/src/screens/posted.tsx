@@ -5,6 +5,7 @@ import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
 import { describeGallery, galleryPolling, postName } from "@/lib/gallery";
+import { pollWhileVisible } from "@/lib/polling";
 import { dateTime, describePost } from "@/lib/posts";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
@@ -61,11 +62,8 @@ export function PostedScreen() {
     () => new Map(loaded?.gallery?.posts.map((entry) => [entry.postId, entry])),
     [loaded?.gallery],
   );
-  useEffect(() => {
-    if (pollMs === undefined) return;
-    const timer = setInterval(() => void load(), pollMs);
-    return () => clearInterval(timer);
-  }, [pollMs, load]);
+  // Even with nothing to poll for, a return loads: a scheduled post may have gone out meanwhile.
+  useEffect(() => pollWhileVisible(load, pollMs), [pollMs, load]);
 
   return (
     <Screen
