@@ -1,10 +1,9 @@
 import { useState } from "react";
+import { savedFrameUrl } from "@/lib/frame";
 import { cn } from "@/lib/utils";
 
-const PREVIEW_WIDTH = 720;
-
 export function FramePreview({ selectId, version, alt }: { selectId: string; version: number; alt: string }) {
-  const url = `/api/selects/${encodeURIComponent(selectId)}/frame?width=${PREVIEW_WIDTH}&v=${version}`;
+  const url = savedFrameUrl(selectId, version);
   const [loaded, setLoaded] = useState<string | undefined>();
   const [failed, setFailed] = useState<string | undefined>();
   const current = loaded === url;

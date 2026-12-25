@@ -5,13 +5,12 @@ import { Link } from "react-router";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
+import { checkedFrame, savedFrameUrl } from "@/lib/frame";
 import { pollWhileVisible, untilNextPoll } from "@/lib/polling";
 import { describePost, nextChangeAt } from "@/lib/posts";
 
 /** How often a post is checked on while it is being published or its retry is due. */
 const POLL_MS = 1500;
-/** The confirmation's frame: big enough to check, quick to render. */
-const FRAME_WIDTH = 480;
 
 type Step =
   | { step: "idle" }
@@ -158,6 +157,7 @@ export function PostNow({
       return (
         <Confirm
           selectId={select.id}
+          version={refresh}
           preview={state.preview}
           sending={state.step === "sending"}
           onSend={() => send(state.preview)}
@@ -171,12 +171,14 @@ export function PostNow({
 
 function Confirm({
   selectId,
+  version,
   preview,
   sending,
   onSend,
   onCancel,
 }: {
   selectId: string;
+  version: number;
   preview: PostPreview;
   sending: boolean;
   onSend: () => void;
@@ -211,14 +213,11 @@ function Confirm({
           Fake mode is on too: even a real post would not leave Selects.
         </p>
       )}
-      <img
-        // The frame's fingerprint in the address loads it again whenever what would go out changes.
+      <CheckedFrame
         key={`${preview.frame}-${frameTry}`}
-        src={`/api/selects/${encodeURIComponent(selectId)}/frame?width=${FRAME_WIDTH}&v=${preview.frame}-${frameTry}`}
-        alt="The frame that will be posted"
-        onLoad={() => setFrame("shown")}
-        onError={() => setFrame("failed")}
-        className="mx-auto aspect-[4/5] w-full max-w-60 rounded-sm border bg-muted object-contain"
+        selectId={selectId}
+        version={version}
+        onSettled={setFrame}
       />
       {frame === "failed" && (
         <p className="text-sm text-destructive">
@@ -279,6 +278,48 @@ function Confirm({
         </Button>
       </div>
     </section>
+  );
+}
+
+function CheckedFrame({
+  selectId,
+  version,
+  onSettled,
+}: {
+  selectId: string;
+  version: number;
+  onSettled: (frame: "shown" | "failed") => void;
+}) {
+  const [url] = useState(() => savedFrameUrl(selectId, version));
+  const [picture, setPicture] = useState<string>();
+  useEffect(() => {
+    const asked = new AbortController();
+    let made: string | undefined;
+    checkedFrame(url, asked.signal).then(
+      (frame) => {
+        if (asked.signal.aborted) return;
+        made = URL.createObjectURL(frame);
+        setPicture(made);
+      },
+      () => {
+        if (!asked.signal.aborted) onSettled("failed");
+      },
+    );
+    return () => {
+      asked.abort();
+      if (made !== undefined) URL.revokeObjectURL(made);
+    };
+  }, [url, onSettled]);
+  const box = "mx-auto aspect-[4/5] w-full max-w-60 rounded-sm border bg-muted object-contain";
+  if (picture === undefined) return <div className={box} />;
+  return (
+    <img
+      src={picture}
+      alt="The frame that will be posted"
+      onLoad={() => onSettled("shown")}
+      onError={() => onSettled("failed")}
+      className={box}
+    />
   );
 }
 

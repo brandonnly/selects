@@ -32,6 +32,7 @@ import { notifyRoutes } from "./notify-routes";
 import { passwordGate } from "./password";
 import { publishRoutes } from "./publish-routes";
 import { createPublisher } from "./publisher";
+import { createRecentFrames } from "./recent-frames";
 import { scheduleRoutes } from "./schedule-routes";
 import { createScheduler } from "./scheduler";
 import { createSettings } from "./settings";
@@ -128,6 +129,8 @@ const framePreviewQuery = t.Object({
 });
 
 export type FramePreviewQuery = (typeof framePreviewQuery)["static"];
+
+const RECENT_FRAMES = { maxFrames: 8, maxBytes: 4 * 1024 * 1024, maxWidth: 720 };
 
 /** The bucket publishing uses: the one configured in live mode, only the fake one in fake mode. */
 export function bucketFor(config: Config, fakeBucket: BucketSettings | undefined): BucketConfig {
@@ -263,6 +266,7 @@ function createRoutes(
     backups,
   }: Services,
 ) {
+  const recentFrames = createRecentFrames(RECENT_FRAMES);
   const uploadDir = join(config.dataDir, "uploads");
 
   return new Elysia()
@@ -311,6 +315,11 @@ function createRoutes(
         if (etag !== undefined && matchesEtag(request.headers.get("if-none-match"), etag)) {
           return new Response(null, { status: 304, headers: { ...cacheControl, etag } });
         }
+        const kept = etag === undefined ? undefined : recentFrames.get(etag);
+        if (etag !== undefined && kept !== undefined) {
+          const headers = { "content-type": "image/jpeg", ...cacheControl, etag };
+          return new Response(new Uint8Array(kept), { headers });
+        }
         let jpeg: Buffer;
         try {
           jpeg = await renderer.render(source, frame, {
@@ -325,7 +334,12 @@ function createRoutes(
         }
         const headers = new Headers({ "content-type": "image/jpeg", ...cacheControl });
         // The font or the original may have changed under the render: no tag then, not a wrong one.
-        if (etag !== undefined && etag === currentEtag()) headers.set("etag", etag);
+        if (etag !== undefined && etag === currentEtag()) {
+          headers.set("etag", etag);
+          const unsaved = fields !== undefined || Object.keys(given).length > 0;
+          if (!unsaved && width !== undefined && width <= RECENT_FRAMES.maxWidth)
+            recentFrames.keep(etag, jpeg);
+        }
         return new Response(new Uint8Array(jpeg), { headers });
       },
       { query: framePreviewQuery },

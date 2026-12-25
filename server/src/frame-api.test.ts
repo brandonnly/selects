@@ -323,7 +323,7 @@ describe("a frame seen before", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-cache");
       expect(response.body).toBeNull();
     }
-    expect((await view(id)).status).toBe(404);
+    expect((await view(id, undefined, "width=300")).status).toBe(404);
   });
 
   test("is rendered again without a location hidden since", async () => {
@@ -442,5 +442,127 @@ describe("a frame seen before", () => {
       expect(response.status).toBe(401);
       expect(response.headers.get("etag")).toBeNull();
     }
+  });
+});
+
+describe("a small frame asked for again without its tag", () => {
+  const time = new Date("2026-01-01T00:00:00Z");
+  const originalPath = () => {
+    const [name = ""] = readdirSync(join(dataDir, "originals"));
+    return join(dataDir, "originals", name);
+  };
+  const age = () => utimesSync(originalPath(), time, time);
+  /** No longer a photo, though it looks unchanged: only a frame kept from before can be shown. */
+  const ruin = () => {
+    writeFileSync(originalPath(), Buffer.alloc(readFileSync(originalPath()).length));
+    age();
+  };
+  const send = (method: string, path: string, body: unknown) =>
+    request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const frame = (id: string, query = "width=720") => request(`/api/selects/${id}/frame?${query}`);
+  const bytes = async (response: Response) => {
+    expect(response.status).toBe(200);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  let log: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    log = spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => log.mockRestore());
+
+  test("is the same frame and tag, without rendering again, at any address", async () => {
+    const id = await addSelect("portrait");
+    age();
+    const first = await frame(id, "width=720&v=0");
+    const picture = await bytes(first);
+    ruin();
+
+    for (const query of ["width=720&v=0", "width=720&v=7", "width=720"]) {
+      const again = await frame(id, query);
+      expect((await bytes(again)).equals(picture)).toBe(true);
+      for (const header of ["etag", "cache-control", "content-type"])
+        expect(again.headers.get(header)).toBe(first.headers.get(header));
+    }
+  });
+
+  test.each<[string, (id: string) => unknown]>([
+    [
+      "its location was hidden",
+      (id) => send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true }),
+    ],
+    ["a privacy zone was added", (id) => send("POST", "/api/zones", { selectId: id, radiusMetres: 500 })],
+    [
+      "its capture data was edited",
+      (id) => send("PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: false }),
+    ],
+    ["the frame settings changed", () => putSettings(custom)],
+    [
+      "a font was added",
+      () => {
+        mkdirSync(join(dataDir, "fonts"));
+        copyFileSync(
+          join(FONTS_DIR, "space-mono/SpaceMono-Regular.ttf"),
+          join(dataDir, "fonts", "House.ttf"),
+        );
+      },
+    ],
+    ["the original changed", () => copyFileSync(fixtures.landscape, originalPath())],
+  ])("is the new frame once %s", async (_, change) => {
+    const id = await addSelect("portrait");
+    const before = await bytes(await frame(id));
+
+    await change(id);
+    const after = await bytes(await frame(id));
+
+    expect(after.equals(before)).toBe(false);
+    app = appFor();
+    expect(after.equals(await bytes(await frame(id)))).toBe(true);
+  });
+
+  test("is still kept after many previews of unsaved settings, which are not", async () => {
+    const id = await addSelect("portrait");
+    age();
+    await bytes(await frame(id));
+    const previews = Array.from({ length: 10 }, (_, i) => `width=720&border=${i}`);
+    for (const query of [...previews, "width=720&fields="]) await bytes(await frame(id, query));
+    ruin();
+
+    expect((await frame(id)).status).toBe(200);
+    for (const query of ["width=720&border=9", "width=720&fields="])
+      expect((await frame(id, query)).status).toBe(404);
+  });
+
+  test("is rendered again at a larger size", async () => {
+    const id = await addSelect("portrait");
+    age();
+    for (const query of ["width=721", ""]) await bytes(await frame(id, query));
+    ruin();
+
+    for (const query of ["width=721", ""]) expect((await frame(id, query)).status).toBe(404);
+  });
+
+  test("is rendered again when the original changed during the first render", async () => {
+    const id = await addSelect("portrait");
+    age();
+    const pending = frame(id);
+    // The render has started by the next turn of the event loop, and takes many more.
+    await new Promise((resolve) => setImmediate(resolve));
+    utimesSync(originalPath(), new Date(0), new Date(0));
+    expect((await pending).headers.get("etag")).toBeNull();
+    ruin();
+
+    expect((await frame(id)).status).toBe(404);
+  });
+
+  test("is gone with its select", async () => {
+    const id = await addSelect("portrait");
+    await bytes(await frame(id));
+    await request(`/api/selects/${id}`, { method: "DELETE" });
+
+    expect((await frame(id)).status).toBe(404);
   });
 });
