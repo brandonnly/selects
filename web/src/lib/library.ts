@@ -29,5 +29,6 @@ function insert<T extends { id: string }>(items: T[], added: T, at: (item: T) =>
   // The API client turns times into Dates and an upload's answer keeps them as text.
   const time = (item: T) => new Date(at(item)).getTime();
   const older = items.findIndex((item) => time(item) <= time(added));
-  return items.toSpliced(older === -1 ? items.length : older, 0, added);
+  const place = older === -1 ? items.length : older;
+  return [...items.slice(0, place), added, ...items.slice(place)];
 }
