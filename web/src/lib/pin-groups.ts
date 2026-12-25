@@ -125,3 +125,11 @@ export function cornersOf({ places }: PinGroup<Place>, near: number): [number, n
     [most(latitudes), most(longitudes)],
   ];
 }
+
+export function stillThere<T extends Place>(before: readonly T[], now: readonly T[]): T[] {
+  const places = new Map(before.map((place) => [place.id, place]));
+  return now.filter(({ id, latitude, longitude }) => {
+    const place = places.get(id);
+    return place?.latitude === latitude && place.longitude === longitude;
+  });
+}

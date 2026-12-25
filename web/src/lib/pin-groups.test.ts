@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { cornersOf, groupPlaces, longitudeInView, PIN_SIZE, type PinGroup, type Place } from "./pin-groups";
+import {
+  cornersOf,
+  groupPlaces,
+  longitudeInView,
+  PIN_SIZE,
+  type PinGroup,
+  type Place,
+  stillThere,
+} from "./pin-groups";
 
 const DEEPEST = 19;
 
@@ -128,6 +136,25 @@ describe("groupPlaces", () => {
     );
     for (const zoom of [0, 7, DEEPEST]) expect(groupPlaces(edges).at(zoom)).toHaveLength(2);
   });
+
+  test("keeps every place, and ends, when some coordinates make no sense", () => {
+    const { NaN: none, POSITIVE_INFINITY: endless } = Number;
+    const odd = [none, endless, -endless, 1e9, -1e9, 0].flatMap((one, row) =>
+      [none, endless, -endless, 1e9, -1e9, 0].map((two, column) => ({
+        id: `${row} ${column}`,
+        latitude: one,
+        longitude: two,
+      })),
+    );
+    for (const zoom of [0, 7, DEEPEST])
+      expect(
+        groupPlaces(odd)
+          .at(zoom)
+          .flatMap(({ places }) => places)
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual(odd.map(({ id }) => id).sort());
+  });
 });
 
 describe("longitudeInView", () => {
@@ -161,4 +188,13 @@ test("cornersOf goes the short way over the antimeridian, near where the pin is 
     [-18, -181],
     [-17, -179],
   ]);
+});
+
+test("stillThere leaves out what was deleted, moved or added since, and takes the newest facts", () => {
+  const place = (id: string, latitude: number, name = "") => ({ id, latitude, longitude: 5, name });
+  const before = [place("a", 1), place("deleted", 1), place("moved", 1)];
+  expect(stillThere(before, [place("added", 1), place("a", 1, "renamed"), place("moved", 2)])).toEqual([
+    place("a", 1, "renamed"),
+  ]);
+  expect(stillThere([], [place("a", 1)])).toEqual([]);
 });

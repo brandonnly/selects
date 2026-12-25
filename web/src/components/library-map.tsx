@@ -2,8 +2,9 @@ import type { PrivacyZone, Select } from "@selects/server";
 import L from "leaflet";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { stillThere } from "@/lib/pin-groups";
 import { MapBox, useLeafletMap, zoneCircle } from "./map";
-import { countSelects, createPins, type Located, type Pins } from "./map-pins";
+import { countSelects, createPins, isLocated, type Located, type Pins, UNGROUPED_LIMIT } from "./map-pins";
 
 /** Where the Library's selects were taken, each pinned by its thumbnail, with the privacy zones. */
 export function LibraryMap({
@@ -24,11 +25,7 @@ export function LibraryMap({
   const [listed, setListed] = useState<Located[]>([]);
   const [listing, setListing] = useState(false);
 
-  const located = useMemo(
-    () =>
-      selects.filter((select): select is Located => select.latitude !== null && select.longitude !== null),
-    [selects],
-  );
+  const located = useMemo(() => selects.filter(isLocated), [selects]);
 
   useEffect(() => {
     if (map === undefined) return;
@@ -66,19 +63,13 @@ export function LibraryMap({
       map.fitBounds(bounds, {
         padding: [40, 40],
         maxZoom: 12,
-        animate: false,
+        animate: located.length > UNGROUPED_LIMIT ? false : undefined,
       });
     }
     pins.current?.update(located);
   }, [map, located, zones]);
 
-  const together = useMemo(() => {
-    const places = new Map(listed.map((select) => [select.id, select]));
-    return located.filter(({ id, latitude, longitude }) => {
-      const place = places.get(id);
-      return place?.latitude === latitude && place.longitude === longitude;
-    });
-  }, [listed, located]);
+  const together = useMemo(() => stillThere(listed, located), [listed, located]);
 
   return (
     <div className="flex flex-col gap-2">

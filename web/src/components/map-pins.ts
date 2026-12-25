@@ -12,6 +12,12 @@ import {
 
 export type Located = Select & { latitude: number; longitude: number };
 
+export function isLocated(select: Select): select is Located {
+  return Number.isFinite(select.latitude) && Number.isFinite(select.longitude);
+}
+
+export const UNGROUPED_LIMIT = 100;
+
 type Pin = {
   marker: L.Marker;
   element: HTMLElement;
@@ -19,6 +25,8 @@ type Pin = {
   retry: () => void;
   group: PinGroup<Located>;
 };
+
+type Placed = { group: PinGroup<Located>; at: L.LatLngTuple };
 
 const MARGIN = 0.25;
 
@@ -65,13 +73,18 @@ export function createPins(
 ) {
   const pins = new Map<string, Pin>();
   const pane = map.getPane("markerPane") as HTMLElement;
-  let groups = groupPlaces<Located>([]);
+  let places: Located[] = [];
+  let groups: ReturnType<typeof groupPlaces<Located>> | undefined;
+  let grouping = false;
   let drawn: { view: View; zoom: number } | undefined;
 
   const open = ({ group, marker }: Pin) => {
     if (group.places.length === 1) onOpen(group.lead);
-    else if (groups.splitsBy(TILES.maxZoom, group))
-      map.fitBounds(cornersOf(group, marker.getLatLng().lng), { padding: [40, 40] });
+    else if (groups?.splitsBy(TILES.maxZoom, group))
+      map.fitBounds(cornersOf(group, marker.getLatLng().lng), {
+        padding: [40, 40],
+        animate: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? false : undefined,
+      });
     else onList(group.places);
   };
 
@@ -111,21 +124,43 @@ export function createPins(
     }
   };
 
-  const draw = () => {
+  const holds = (group: PinGroup<Located>, id: string | undefined) =>
+    id !== undefined && group.places.some((place) => place.id === id);
+
+  const groupsInView = (focused: string | undefined): Placed[] => {
     const zoom = Math.floor(map.getZoom());
     const view = viewOf(map, MARGIN);
     drawn = { view, zoom };
-    const all = groups.at(zoom);
-    const focused = [...pins].find(([, pin]) => pin.element === document.activeElement)?.[0];
-    const holding =
-      focused === undefined ? undefined : all.find(({ places }) => places.some(({ id }) => id === focused));
-
-    const wanted: { group: PinGroup<Located>; at: L.LatLngTuple }[] = [];
-    for (const group of all) {
+    groups ??= groupPlaces(places);
+    const placed: Placed[] = [];
+    for (const group of groups.at(zoom)) {
       const longitude = longitudeInView(group.lead, view);
-      if (longitude !== undefined || group === holding)
-        wanted.push({ group, at: [group.lead.latitude, longitude ?? group.lead.longitude] });
+      if (longitude !== undefined || holds(group, focused))
+        placed.push({ group, at: [group.lead.latitude, longitude ?? group.lead.longitude] });
     }
+    return placed;
+  };
+
+  const everyPlace = (): Placed[] =>
+    places.map((place) => ({
+      group: { lead: place, places: [place] },
+      at: [place.latitude, place.longitude],
+    }));
+
+  const place = (focused: string | undefined): Placed[] => {
+    if (!grouping) return everyPlace();
+    try {
+      return groupsInView(focused);
+    } catch (error) {
+      console.error("The map's selects could not be grouped, so each has its own pin.", error);
+      grouping = false;
+      return everyPlace();
+    }
+  };
+
+  const draw = () => {
+    const focused = [...pins].find(([, pin]) => pin.element === document.activeElement)?.[0];
+    const wanted = place(focused);
 
     const leads = new Set(wanted.map(({ group }) => group.lead.id));
     for (const [id, pin] of pins) {
@@ -149,6 +184,7 @@ export function createPins(
     }
 
     if (focused !== undefined && leaving !== undefined) {
+      const holding = wanted.find(({ group }) => holds(group, focused))?.group;
       const heir = holding === undefined ? undefined : pins.get(holding.lead.id)?.element;
       (heir ?? map.getContainer()).focus({ preventScroll: true });
       leaving.marker.remove();
@@ -157,7 +193,7 @@ export function createPins(
   };
 
   const onMove = () => {
-    if (drawn === undefined) return;
+    if (!grouping || drawn === undefined) return;
     const now = viewOf(map, 0);
     const { view, zoom } = drawn;
     const covered =
@@ -165,17 +201,24 @@ export function createPins(
     if (!covered || Math.floor(map.getZoom()) !== zoom) draw();
   };
 
+  const onMoveEnd = () => {
+    if (grouping) draw();
+  };
+
   const onOnline = () => {
     for (const pin of pins.values()) pin.retry();
   };
 
   map.on("move", onMove);
-  map.on("moveend", draw);
+  map.on("moveend", onMoveEnd);
   window.addEventListener("online", onOnline);
 
   return {
-    update(places: Located[]) {
-      groups = groupPlaces(places);
+    update(next: Located[]) {
+      places = next;
+      groups = undefined;
+      // Never back while the map is open, or a select added and deleted would switch it to and fro.
+      grouping ||= places.length > UNGROUPED_LIMIT;
       draw();
     },
     focus(selects: Located[]) {
@@ -185,7 +228,7 @@ export function createPins(
     },
     remove() {
       map.off("move", onMove);
-      map.off("moveend", draw);
+      map.off("moveend", onMoveEnd);
       window.removeEventListener("online", onOnline);
       for (const { marker } of pins.values()) marker.remove();
       pins.clear();
