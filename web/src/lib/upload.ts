@@ -1,4 +1,5 @@
 import type { UploadResult } from "@selects/server";
+import { recentAnswers } from "./recent-answers";
 
 export type UploadResponse =
   | UploadResult
@@ -17,7 +18,10 @@ const READING_MS = 240_000;
  * Sends one file to `POST /api/uploads`, reporting progress from 0 to 1. Uses XMLHttpRequest
  * because fetch cannot report upload progress.
  */
-export function uploadFile(
+export const uploadFile: typeof sendFile = (file, options) =>
+  recentAnswers.asChange(() => sendFile(file, options));
+
+function sendFile(
   file: File,
   options: { alreadyPosted: boolean; onProgress: (fraction: number) => void },
 ): Promise<UploadResponse> {
