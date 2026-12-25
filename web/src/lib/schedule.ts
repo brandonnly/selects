@@ -229,6 +229,15 @@ export function timeZones(): string[] {
   return known.includes("UTC") ? known : ["UTC", ...known];
 }
 
+/**
+ * The timezones the picker holds a row for: while it is in use every one, with a chosen one this
+ * browser does not know first, and otherwise only the chosen one.
+ */
+export function zoneRows(zones: string[], chosen: string, inUse: boolean): string[] {
+  if (!inUse) return [chosen];
+  return zones.includes(chosen) ? zones : [chosen, ...zones];
+}
+
 /** This device's timezone, to suggest. */
 export function deviceTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;

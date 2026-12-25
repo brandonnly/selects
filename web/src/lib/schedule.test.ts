@@ -8,6 +8,7 @@ import {
   parseSchedule,
   slotTime,
   wholeNumber,
+  zoneRows,
 } from "./schedule";
 
 describe("move", () => {
@@ -197,6 +198,23 @@ describe("slotTime", () => {
   test("is shown in the install's timezone, whatever the device's", () => {
     // 09:30 UTC is 18:30 in Tokyo.
     expect(slotTime(Date.parse("2026-11-13T09:30:00Z"), "Asia/Tokyo", "en-GB")).toBe("Fri 13 Nov, 18:30");
+  });
+});
+
+describe("zoneRows", () => {
+  const zones = ["Asia/Tokyo", "Europe/London", "UTC"];
+
+  test("is every timezone while the picker is in use", () => {
+    expect(zoneRows(zones, "Europe/London", true)).toEqual(zones);
+  });
+
+  test("is only the chosen one while it is not", () => {
+    expect(zoneRows(zones, "Europe/London", false)).toEqual(["Europe/London"]);
+  });
+
+  test("keeps a chosen timezone the browser does not know, in use or not", () => {
+    expect(zoneRows(zones, "Mars/Olympus", true)).toEqual(["Mars/Olympus", ...zones]);
+    expect(zoneRows(zones, "Mars/Olympus", false)).toEqual(["Mars/Olympus"]);
   });
 });
 

@@ -6,13 +6,13 @@ import { basename, join } from "node:path";
 import { createBucket } from "./bucket";
 import { createCaptionStore } from "./caption-store";
 import { createCaptures } from "./capture";
-import { createFakeClock, type FakeClock, HOUR, MINUTE } from "./clock";
+import { createFakeClock, DAY, type FakeClock, HOUR, MINUTE } from "./clock";
 import { BucketSettings } from "./config";
 import { openDatabase } from "./db";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
 import { createFakeInstagram, type FakeInstagram } from "./fake-instagram";
 import { type FixtureName, generateFixtures } from "./fixtures";
-import { createFrameRenderer } from "./frame";
+import { createFrameOnceRenderer } from "./frame-once";
 import { createInstagramApi, type InstagramApi, InstagramError } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
 import { createLibrary, type Library } from "./library";
@@ -42,6 +42,7 @@ let library: Library;
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "selects-scheduler-"));
   db = openDatabase(dataDir, migrations);
+  db.run("PRAGMA synchronous = OFF");
   // Friday 2026-11-13, 09:00 UTC.
   clock = createFakeClock();
   instagram = createFakeInstagram({ clock });
@@ -81,7 +82,7 @@ async function setup(options: Setup = {}) {
     dataDir,
     library,
     captures,
-    renderer: createFrameRenderer({ dataDir }),
+    renderer: createFrameOnceRenderer({ dataDir }),
     settings,
     captionStore,
     account,
@@ -890,6 +891,101 @@ describe("downtime", () => {
       "2026-11-14 missed landscape.tif",
       "2026-11-13 posted portrait.jpg",
     ]);
+  });
+
+  describe("the stored time of the last tick", () => {
+    const tickedAt = () => {
+      const row = db
+        .query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'scheduleTickedAt'")
+        .get();
+      return row === null ? undefined : Number(row.value);
+    };
+    const AT_NOON = { slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 0 };
+
+    test("is written by the first tick, then only once it is five minutes old", async () => {
+      const { scheduler } = await setup();
+      expect(tickedAt()).toBeUndefined();
+      await scheduler.tick();
+      expect(tickedAt()).toBe(clock.now());
+      const written = new Set<number | undefined>();
+      for (let ticks = 0; ticks < 120; ticks++) {
+        clock.advance(30_000);
+        await scheduler.tick();
+        written.add(tickedAt());
+        expect(clock.now() - (tickedAt() ?? 0)).toBeLessThan(5 * MINUTE);
+      }
+      // The first tick's, still there for the ticks just after it, and one every five minutes.
+      expect(written.size).toBe(13);
+    });
+
+    test("follows a clock set back at once, so the runs a later stop misses are recorded", async () => {
+      const { scheduler, restart } = await setup();
+      scheduler.setSchedule(AT_NOON);
+      // Set 60 days ahead for one tick, then back.
+      clock.advance(60 * DAY);
+      await scheduler.tick();
+      clock.advance(-60 * DAY);
+      await scheduler.tick();
+      expect(tickedAt()).toBe(clock.now());
+      // Down for four days, still before the time the clock once showed.
+      clock.advance(4 * DAY);
+      const restarted = restart();
+      await restarted.tick();
+      const runs = restarted.history(100).filter((run) => run.date < "2026-11-20");
+      expect(runs.map((run) => `${run.date} ${run.state}`)).toEqual([
+        "2026-11-16 missed",
+        "2026-11-15 missed",
+        "2026-11-14 missed",
+        "2026-11-13 missed",
+      ]);
+    });
+
+    test("is the end of a tick held up by a post, or its start when a stop cut it short", async () => {
+      let stop = false;
+      const { scheduler, publisher, restart } = await setup({
+        wrapPublisher: (real) => ({
+          ...real,
+          publish: async (request) => {
+            clock.advance(40 * MINUTE);
+            return stop ? new Promise(() => {}) : real.publish(request);
+          },
+        }),
+      });
+      await addSelect("portrait");
+      await addSelect("landscape");
+      scheduler.setSchedule(AT_NOON);
+      clock.advance(3 * HOUR);
+      await scheduler.tick();
+      await publisher.settled();
+      expect(tickedAt()).toBeGreaterThanOrEqual(at("2026-11-13T12:40:00Z"));
+      stop = true;
+      clock.advance(at("2026-11-14T12:00:00Z") - clock.now());
+      void restart().tick();
+      await Bun.sleep(0);
+      expect(clock.now()).toBe(at("2026-11-14T12:40:00Z"));
+      expect(tickedAt()).toBe(at("2026-11-14T12:00:00Z"));
+    });
+
+    test("may be older than an edit: a stop after it records no run for a slot removed, moved or added", async () => {
+      const { scheduler, publisher, restart } = await setup();
+      await addSelect("portrait");
+      const save = (...slots: Slot[]) => scheduler.setSchedule({ slots, timeZone: "UTC", graceMinutes: 0 });
+      save(everyDay("09:01", "removed"), everyDay("09:01", "again"), everyDay("09:06", "moved"));
+      await scheduler.tick();
+      clock.advance(2 * MINUTE);
+      // At 09:02: two removed, one of them added again, and one moved to a minute already past.
+      save(everyDay("09:01", "moved"));
+      save(everyDay("09:01", "moved"), everyDay("09:01", "again"));
+      await scheduler.tick();
+      expect(tickedAt()).toBe(at("2026-11-13T09:00:00Z"));
+      clock.advance(HOUR);
+      const restarted = restart();
+      restarted.recover();
+      await restarted.tick();
+      await publisher.settled();
+      expect(publisher.posts()).toEqual([]);
+      expect(restarted.history()).toEqual([]);
+    });
   });
 
   test("while paused, a run already past grace is missed, not paused", async () => {
