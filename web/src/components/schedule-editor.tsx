@@ -1,6 +1,6 @@
 import type { Schedule } from "@selects/server";
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useReducer, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,6 +16,7 @@ import {
   timeZones,
   toDraft,
   WEEKDAYS,
+  zoneRows,
 } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +51,11 @@ export function ScheduleEditor({
   const parsed = useMemo(() => parseSchedule(draft, schedule), [draft, schedule]);
   const zones = useMemo(timeZones, []);
   const device = useMemo(deviceTimeZone, []);
+  const [picking, setPicking] = useState(false);
+  // Typing on the closed picker picks a timezone too, so it is in use while it has the focus. That
+  // is read from the page at each render: a sheet closed around the focus sends no blur.
+  const [, focusMoved] = useReducer((moves: number) => moves + 1, 0);
+  const pickerInUse = picking || document.activeElement?.id === "timezone";
 
   const save = useAutosave({
     value: parsed.schedule,
@@ -210,14 +216,19 @@ export function ScheduleEditor({
             Timezone
           </label>
           <Select
+            open={picking}
+            onOpenChange={setPicking}
             value={draft.timeZone}
             onValueChange={(timeZone) => setDraft((current) => ({ ...current, timeZone }))}
           >
-            <SelectTrigger id="timezone">
+            <SelectTrigger id="timezone" onFocus={focusMoved} onBlur={focusMoved}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(zones.includes(draft.timeZone) ? zones : [draft.timeZone, ...zones]).map((zone) => (
+              {/* A closed Select still renders its rows, and this editor stays mounted while its sheet is
+                  closed: over 400 rows on every render. The chosen one always stays, since the
+                  trigger's label is copied from it. */}
+              {zoneRows(zones, draft.timeZone, pickerInUse).map((zone) => (
                 <SelectItem key={zone} value={zone}>
                   {zone.replaceAll("_", " ")}
                 </SelectItem>
