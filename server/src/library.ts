@@ -10,6 +10,7 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { createFailureLog } from "./failure-log";
 import {
@@ -228,7 +229,7 @@ export function createLibrary({
     const original = originalPath({ id, format: photo.format });
     try {
       await writeThumbnail(path, thumbnailPath(id));
-      copyFileSync(path, original);
+      await copyFile(path, original);
       // The copy must be the file that was inspected, not one that replaced it meanwhile.
       if (!sameFile(inspected, statSync(path)) || statSync(original).size !== photo.bytes) {
         throw new Error("The file changed while it was being read");
@@ -362,6 +363,11 @@ export function createLibrary({
 
   return {
     ingest,
+
+    /** Settles once the photo being added has been added or refused. */
+    settled(): Promise<void> {
+      return serially(async () => {});
+    },
 
     /** The folder watched for new files. */
     inboxDir: dirs.inbox,

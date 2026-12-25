@@ -11,6 +11,7 @@ import {
   rmSync,
   utimesSync,
 } from "node:fs";
+import * as files from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import sharp from "sharp";
@@ -18,6 +19,7 @@ import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, fixtures as fixtureSpecs, generateFixtures, makePhoto } from "./fixtures";
+import { createLibrary } from "./library";
 import { migrations } from "./migrations";
 
 let fixtureDir: string;
@@ -691,5 +693,133 @@ describe("the inbox", () => {
 
     expect(await scan()).toEqual({ added: 0, rejected: 0 });
     expect(readdirSync(inbox()).sort()).toEqual([".notes.txt", "later", "rejected"]);
+  });
+});
+
+describe("while an original is being copied", () => {
+  const realCopy = files.copyFile;
+  let copying: { mockRestore(): void } | undefined;
+  afterEach(() => copying?.mockRestore());
+
+  const aroundCopy = (before: () => unknown, after: () => unknown = () => {}) => {
+    copying?.mockRestore();
+    copying = spyOn(files, "copyFile").mockImplementation(async (from, to) => {
+      await before();
+      await realCopy(from, to);
+      await after();
+    });
+  };
+
+  const holdCopy = () => {
+    const reached = Promise.withResolvers<"copying">();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    aroundCopy(() => {
+      reached.resolve("copying");
+      return held;
+    });
+    return {
+      release,
+      reached: (work: Promise<unknown>) => Promise.race([reached.promise, work.then(() => "never waited")]),
+    };
+  };
+
+  const kept = (folder: string) =>
+    existsSync(join(dataDir, folder)) ? readdirSync(join(dataDir, folder)) : [];
+  const inbox = () => join(dataDir, "inbox");
+  const scan = async () => json(await request("/api/inbox/scan", { method: "POST" }));
+
+  test("other requests are answered, and the photo shows only once it is whole", async () => {
+    const { select: older } = await json(await upload("square"));
+    const copy = holdCopy();
+    const adding = upload("portrait");
+
+    expect(await copy.reached(adding)).toBe("copying");
+    expect((await request("/api/health")).status).toBe(200);
+    expect((await library()).map(({ id }) => id)).toEqual([older.id]);
+    expect((await request(`/api/selects/${older.id}`, { method: "DELETE" })).status).toBe(204);
+    copy.release();
+
+    const { select } = await json(await adding);
+    expect((await library()).map(({ id }) => id)).toEqual([select.id]);
+    expect(kept("originals")).toEqual([`${select.id}.jpg`]);
+    expect(readFileSync(join(dataDir, "originals", `${select.id}.jpg`))).toEqual(
+      readFileSync(fixtures.portrait),
+    );
+  });
+
+  test("a stop waits until the photo is recorded", async () => {
+    const lib = createLibrary({ db, dataDir, inboxSettleMs: 0 });
+    mkdirSync(inbox(), { recursive: true });
+    copyFileSync(fixtures.portrait, join(inbox(), "portrait.jpg"));
+    const copy = holdCopy();
+    const scanning = lib.scanInbox();
+    expect(await copy.reached(scanning)).toBe("copying");
+
+    const seen = lib.settled().then(() => lib.list().length);
+    copy.release();
+
+    expect(await seen).toBe(1);
+    expect(await scanning).toEqual({ added: 1, rejected: 0 });
+  });
+
+  for (const when of ["before", "after"] as const) {
+    test(`a file replaced just ${when} the copy is not added, and stays for the next scan`, async () => {
+      mkdirSync(inbox(), { recursive: true });
+      const path = join(inbox(), "photo.jpg");
+      copyFileSync(fixtures.portrait, path);
+      const replace = () => {
+        rmSync(path);
+        copyFileSync(fixtures.square, path);
+      };
+      if (when === "before") aroundCopy(replace);
+      else aroundCopy(() => {}, replace);
+
+      expect(await scan()).toEqual({ added: 0, rejected: 0 });
+
+      expect(await library()).toEqual([]);
+      expect(kept("originals")).toEqual([]);
+      expect(kept("thumbnails")).toEqual([]);
+      expect(readFileSync(path)).toEqual(readFileSync(fixtures.square));
+      copying?.mockRestore();
+      expect(await scan()).toEqual({ added: 1, rejected: 0 });
+    });
+  }
+
+  test("the same file sent twice at once is added once", async () => {
+    const lib = createLibrary({ db, dataDir });
+    const copy = holdCopy();
+    const both = Promise.all(
+      ["one", "two"].map((name) => {
+        const path = join(dataDir, name);
+        copyFileSync(fixtures.portrait, path);
+        // Joins the ingest queue before it returns, so both wait there while the copy is held.
+        return lib.addUpload(path, { fileName: "portrait.jpg", alreadyPosted: false });
+      }),
+    );
+    expect(await copy.reached(both)).toBe("copying");
+    expect(kept("thumbnails")).toHaveLength(1);
+    copy.release();
+
+    expect((await both).map(({ status }) => status)).toEqual(["added", "duplicate"]);
+    expect(kept("originals")).toHaveLength(1);
+    expect(kept("thumbnails")).toHaveLength(1);
+  });
+
+  test("a copy that fails leaves nothing behind, and the file is taken later", async () => {
+    mkdirSync(inbox(), { recursive: true });
+    copyFileSync(fixtures.portrait, join(inbox(), "photo.jpg"));
+    aroundCopy(
+      () => {},
+      () => {
+        throw new Error("No space");
+      },
+    );
+
+    expect(await scan()).toEqual({ added: 0, rejected: 0 });
+    expect(kept("originals")).toEqual([]);
+    expect(kept("thumbnails")).toEqual([]);
+
+    copying?.mockRestore();
+    expect(await scan()).toEqual({ added: 1, rejected: 0 });
   });
 });
