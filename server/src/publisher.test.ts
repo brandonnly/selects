@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -1251,5 +1251,183 @@ describe("a post settling", () => {
 
     expect(post.state).toBe("published");
     expect(instagram.media).toHaveLength(1);
+  });
+});
+
+describe("the log while frames cannot be deleted from the bucket", () => {
+  let lines: string[];
+  let spies: { mockRestore(): void }[];
+  beforeEach(() => {
+    lines = [];
+    spies = (["log", "error"] as const).map((method) =>
+      spyOn(console, method).mockImplementation((...args) => void lines.push(args.join(" "))),
+    );
+  });
+  afterEach(() => {
+    for (const spy of spies) spy.mockRestore();
+  });
+
+  /** What was printed since the last call. */
+  const printed = () => lines.splice(0);
+
+  const DENIED = "The bucket refused to delete the object (AccessDenied).";
+  const BUSY = "The bucket refused to delete the object (SlowDown).";
+  const OVER = "The frames that could not be deleted from the bucket are now gone.";
+
+  /** A publisher whose bucket refuses to delete each key in `refused`, for the reason given. */
+  function refusing() {
+    const refused = new Map<string, string>();
+    const tried: string[] = [];
+    const wrapBucket = (bucket: Bucket): Bucket => ({
+      ...bucket,
+      delete: async (key) => {
+        tried.push(key);
+        const reason = refused.get(key) ?? refused.get("every key");
+        if (reason !== undefined) throw new BucketError(reason);
+        return bucket.delete(key);
+      },
+    });
+    return { ...setup({ wrapBucket }), refused, tried, wrapBucket };
+  }
+
+  const waiting = () =>
+    db
+      .query<{ key: string }, []>("SELECT key FROM bucket_cleanup ORDER BY added_at, key")
+      .all()
+      .map(({ key }) => key);
+
+  /** Puts a frame on the cleanup record, as a discarded one is. */
+  function discard(...keys: string[]) {
+    for (const key of keys) {
+      db.query("INSERT INTO bucket_cleanup (key, added_at, mode) VALUES (?, ?, 'fake')").run(
+        key,
+        clock.now(),
+      );
+    }
+  }
+
+  const FIVE = [1, 2, 3, 4, 5].map((n) => `frames/secret-${n}.jpg`);
+
+  test("says it once however long it lasts, and once when it is over, while every key is tried on every run", async () => {
+    const { publisher, refused, tried } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+
+    for (let run = 0; run < 4; run++) await after(publisher, MINUTE / 2);
+
+    expect(printed()).toEqual([
+      `5 frames could not be deleted from the bucket; they will be tried again: ${DENIED}`,
+    ]);
+    expect(tried).toEqual([...FIVE, ...FIVE, ...FIVE, ...FIVE]);
+    expect(waiting()).toEqual(FIVE);
+
+    refused.clear();
+    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+
+    expect(printed()).toEqual([OVER]);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("says a new reason, for one key or for all, and is over only once the last is gone", async () => {
+    const { publisher, refused } = refusing();
+    const [first = "", second = ""] = FIVE;
+    refused.set(first, DENIED).set(second, DENIED);
+    discard(first, second);
+    await after(publisher, MINUTE / 2);
+    printed();
+
+    refused.set(second, BUSY);
+    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+    expect(printed()).toEqual([
+      `A frame could not be deleted from the bucket; it will be tried again: ${BUSY}`,
+    ]);
+
+    refused.delete(second);
+    await after(publisher, MINUTE / 2);
+    expect(printed()).toEqual([]);
+
+    refused.clear();
+    await after(publisher, MINUTE / 2);
+    expect(printed()).toEqual([OVER]);
+  });
+
+  test("says a key that starts failing after the first, for the same reason", async () => {
+    const { publisher, refused } = refusing();
+    const [first = "", second = ""] = FIVE;
+    refused.set("every key", DENIED);
+    discard(first);
+    await after(publisher, MINUTE / 2);
+    printed();
+
+    discard(second);
+    for (let run = 0; run < 2; run++) await after(publisher, MINUTE / 2);
+
+    expect(printed()).toEqual([
+      `A frame could not be deleted from the bucket; it will be tried again: ${DENIED}`,
+    ]);
+  });
+
+  test("says a posted frame's failure at once, and not again on the timer", async () => {
+    const { publisher, account, refused } = refusing();
+    await connect(account);
+    refused.set("every key", DENIED);
+    const post = await postNow(publisher, await addSelect("portrait"));
+
+    const failure = `A frame could not be deleted from the bucket; it will be tried again: ${DENIED}`;
+    expect(printed()).toEqual([`Post ${post.id} published.`, failure]);
+
+    await after(publisher, MINUTE / 2);
+    expect(printed()).toEqual([]);
+  });
+
+  test("forgets a key that left the cleanup record another way", async () => {
+    const { publisher, refused } = refusing();
+    const [first = ""] = FIVE;
+    refused.set("every key", DENIED);
+    discard(first);
+    await after(publisher, MINUTE / 2);
+    printed();
+
+    db.query("DELETE FROM bucket_cleanup").run();
+    await after(publisher, MINUTE / 2);
+    expect(printed()).toEqual([OVER]);
+
+    // Nothing of it is left: the same key failing again is said again.
+    discard(first);
+    await after(publisher, MINUTE / 2);
+    expect(printed()).toHaveLength(1);
+  });
+
+  test("says what still fails once more after a restart", async () => {
+    const { publisher, refused, wrapBucket } = refusing();
+    refused.set("every key", DENIED);
+    discard(...FIVE);
+    await after(publisher, MINUTE / 2);
+    const before = printed();
+
+    const restarted = setup({ wrapBucket });
+    for (let run = 0; run < 2; run++) await after(restarted.publisher, MINUTE / 2);
+
+    expect(before).toHaveLength(1);
+    expect(printed()).toEqual(before);
+  });
+
+  test("never prints a key or a path from an error that carries one", async () => {
+    const [first = ""] = FIVE;
+    const { publisher } = setup({
+      wrapBucket: (bucket) => ({
+        ...bucket,
+        delete: async (key) => {
+          throw Object.assign(new Error(`no such file /bucket/${key}`), { code: "ENOENT" });
+        },
+      }),
+    });
+    discard(first);
+
+    await after(publisher, MINUTE / 2);
+
+    expect(printed()).toEqual([
+      "A frame could not be deleted from the bucket; it will be tried again: Something went wrong (ENOENT).",
+    ]);
   });
 });

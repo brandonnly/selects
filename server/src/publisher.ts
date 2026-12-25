@@ -8,6 +8,7 @@ import { buildCaption, checkCaption, type LimitCheck } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
+import { createFailureLog } from "./failure-log";
 import { FRAME_HEIGHT, FRAME_WIDTH, type FrameRenderer } from "./frame";
 import { type InstagramApi, InstagramError } from "./instagram";
 import type { InstagramAccount } from "./instagram-account";
@@ -318,6 +319,15 @@ export function createPublisher(options: PublisherOptions) {
     queue = run.catch(() => {});
     return run;
   };
+
+  /** Frames on the cleanup record that could not be deleted. They are tried again on every run. */
+  const undeleted = createFailureLog({
+    failed: (count, reason) =>
+      count === 1
+        ? `A frame could not be deleted from the bucket; it will be tried again: ${reason}`
+        : `${count} frames could not be deleted from the bucket; they will be tried again: ${reason}`,
+    over: "The frames that could not be deleted from the bucket are now gone.",
+  });
 
   const toGallery = () => (options.galleryWanted?.() ? 1 : 0);
 
@@ -754,6 +764,7 @@ export function createPublisher(options: PublisherOptions) {
           options.mode,
         );
         await deleteObject(key);
+        undeleted.say();
       });
 
       const containerId = await api.createContainer(token, userId, {
@@ -830,19 +841,24 @@ export function createPublisher(options: PublisherOptions) {
         return found;
       })
       .immediate();
-    if (key !== undefined) await deleteObject(key);
+    if (key === undefined) return;
+    await deleteObject(key);
+    undeleted.say();
   }
 
-  /** Deletes an object in the cleanup record, and takes it off the record once it is gone. */
+  /**
+   * Deletes an object in the cleanup record, and takes it off the record once it is gone. The
+   * caller has `undeleted` say what failed.
+   */
   async function deleteObject(key: string): Promise<void> {
     if ("missing" in options.bucket) return;
     try {
       await options.bucket.delete(key);
       db.query("DELETE FROM bucket_cleanup WHERE key = ?").run(key);
+      undeleted.ended(key);
     } catch (error) {
-      console.error(
-        `A frame could not be deleted from the bucket; it will be tried again (${errorKind(error)}).`,
-      );
+      // Its own message, which carries no key or link: every bucket error is of one kind.
+      undeleted.failed(key, asFailure(error, undefined).message);
     }
   }
 
@@ -958,7 +974,10 @@ export function createPublisher(options: PublisherOptions) {
         "SELECT key FROM bucket_cleanup WHERE mode IS NULL OR mode = ? ORDER BY added_at, key",
       )
       .all(options.mode);
+    // One the gallery deleted meanwhile is off the record, and is not tried here again.
+    undeleted.keepOnly(discarded.map(({ key }) => key));
     for (const { key } of discarded) await serially(() => deleteObject(key));
+    undeleted.say();
   }
 
   /** How what would be sent now differs from what the owner confirmed. */
