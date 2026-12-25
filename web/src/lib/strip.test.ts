@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { placeAfterKey, placesIn, placesToDraw, SNAP_STEP, stretchInView, stretchToSnap } from "./strip";
+import { placesBeside, placesIn, placesToDraw, SNAP_STEP, stretchInView, stretchToSnap } from "./strip";
 
 const pitch = 62;
 
@@ -74,21 +74,21 @@ describe("placesToDraw", () => {
   });
 });
 
-describe("placeAfterKey", () => {
-  const press = (key: string, held = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...held });
-
-  test("moves one photo and carries on from the other end", () => {
-    expect(placeAfterKey(press("ArrowRight"), 23, 5000)).toBe(24);
-    expect(placeAfterKey(press("ArrowDown"), 4999, 5000)).toBe(0);
-    expect(placeAfterKey(press("ArrowLeft"), 24, 5000)).toBe(23);
-    expect(placeAfterKey(press("ArrowUp"), 0, 5000)).toBe(4999);
+describe("placesBeside", () => {
+  test("puts the next photo each way beside the chosen one, round the ends, wherever the strip is", () => {
+    for (const count of [751, 5000]) {
+      for (const chosen of [0, 1, 300, count - 2, count - 1]) {
+        for (const scrolled of [0, 100 * pitch, (count - 6) * pitch]) {
+          const drawn = placesToDraw(stretchAt(scrolled), placesBeside(chosen, count), count);
+          const at = drawn.indexOf(chosen);
+          expect(drawn[(at + 1) % drawn.length]).toBe((chosen + 1) % count);
+          expect(drawn.at(at - 1)).toBe((chosen - 1 + count) % count);
+        }
+      }
+    }
   });
 
-  test("leaves every other key, and an arrow with a modifier held, to the browser", () => {
-    for (const key of ["Home", "End", "Tab", " ", "a"])
-      expect(placeAfterKey(press(key), 3, 9)).toBeUndefined();
-    for (const held of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-      expect(placeAfterKey(press("ArrowRight", held), 3, 9)).toBeUndefined();
-    }
+  test("is nothing without a chosen photo", () => {
+    expect(placesBeside(-1, 5000)).toEqual([]);
   });
 });

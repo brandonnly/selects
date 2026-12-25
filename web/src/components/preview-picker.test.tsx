@@ -58,23 +58,26 @@ describe("up to the limit", () => {
     }
   });
 
-  test("leaves scrolling and the arrow keys to the browser", () => {
-    const drawn = Strip({ ...strip(DRAW_ALL_UP_TO, 0), onScroll: () => {}, onKeyDown: () => {} });
-    const handlers = elementsIn(drawn).flatMap(({ element }) =>
-      Object.entries(element.props as object).flatMap(([name, value]) =>
-        name.startsWith("on") && value !== undefined ? [name] : [],
-      ),
-    );
-    expect(new Set(handlers)).toEqual(new Set(["onChange"]));
+  test("leaves scrolling to the browser", () => {
+    expect(handlersOf(Strip({ ...strip(DRAW_ALL_UP_TO, 0), onScroll: () => {} }))).toEqual(["onChange"]);
   });
 });
 
 describe("over the limit", () => {
-  test("draws the first photos, and the chosen one wherever it is", () => {
+  test("leaves the arrow keys to the browser", () => {
+    const view = { from: 0, to: 24, focused: "" };
+    expect(handlersOf(Strip({ ...strip(5000, 0, view), onScroll: () => {} }))).toEqual([
+      "onScroll",
+      "onChange",
+    ]);
+  });
+
+  test("draws the first photos, and the chosen one wherever it is with one either side", () => {
     const first = Array.from({ length: 24 }, (_, n) => `id-${n}`);
     for (const count of [DRAW_ALL_UP_TO + 1, 5000]) {
-      const drawn = inputs(picker(count, count - 1));
-      expect(drawn.map((input) => attribute(input, "value"))).toEqual([...first, `id-${count - 1}`]);
+      const drawn = inputs(picker(count, 400));
+      const beside = ["id-399", "id-400", "id-401"];
+      expect(drawn.map((input) => attribute(input, "value"))).toEqual([...first, ...beside]);
       expect(drawn.filter((input) => input.includes("checked"))).toHaveLength(1);
     }
   });
@@ -91,13 +94,13 @@ describe("over the limit", () => {
 
   test("puts each photo where it is when all are drawn, on a strip as long", () => {
     for (const view of views) {
-      let at = 0;
       const html = renderToString(<Strip {...strip(5000, 1234, view)} />);
-      for (const [, leftOut, id] of html.matchAll(/<div style="width:([\d.]+)rem"|value="id-(\d+)"/g)) {
-        if (id !== undefined) expect(at).toBeCloseTo(Number(id) * 3.875, 6);
-        at += (leftOut === undefined ? 3.5 : Number(leftOut)) + 0.375;
-      }
-      expect(at).toBeCloseTo(5000 * 3.875, 6);
+      const photos = [
+        ...html.matchAll(/<label[^>]*inset-inline-start:([\d.]+)rem[^>]*><input[^>]*value="id-(\d+)"/g),
+      ];
+      expect(photos).toHaveLength(inputs(html).length);
+      for (const [, start, place] of photos) expect(Number(start)).toBe(0.375 + Number(place) * 3.875);
+      expect(html).toContain(`<div style="width:${5000 * 3.875 - 0.375}rem"`);
     }
   });
 
@@ -135,6 +138,15 @@ test("crossing the limit keeps each photo's own radio button, and so its focus",
   expect(below).toBeDefined();
   expect(above).toEqual(below);
 });
+
+function handlersOf(drawn: ReactNode) {
+  const names = elementsIn(drawn).flatMap(({ element }) =>
+    Object.entries(element.props as object).flatMap(([name, value]) =>
+      name.startsWith("on") && value !== undefined ? [name] : [],
+    ),
+  );
+  return [...new Set(names)];
+}
 
 /** Every element with its path. React keeps a DOM node for as long as its path stays the same. */
 function elementsIn(node: ReactNode, path: string[] = []): { element: ReactElement; path: string[] }[] {

@@ -37,11 +37,7 @@ export function placesToDraw(stretch: Stretch, kept: number[], count: number): n
   return [...places].sort((a, b) => a - b);
 }
 
-type Key = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean };
-
-export function placeAfterKey(event: Key, place: number, count: number): number | undefined {
-  if (event.ctrlKey || event.metaKey || event.altKey) return undefined;
-  if (event.key === "ArrowRight" || event.key === "ArrowDown") return (place + 1) % count;
-  if (event.key === "ArrowLeft" || event.key === "ArrowUp") return (place - 1 + count) % count;
-  return undefined;
+/** Drawn around the chosen photo, these let the browser's own arrow keys find the next one, round the ends too. */
+export function placesBeside(place: number, count: number): number[] {
+  return place < 0 ? [] : [place - 1, place, place + 1].map((beside) => (beside + count) % count);
 }

@@ -1,17 +1,8 @@
 import type { Select } from "@selects/server";
-import {
-  Fragment,
-  type KeyboardEvent,
-  memo,
-  type RefObject,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
-  placeAfterKey,
+  placesBeside,
   placesIn,
   placesToDraw,
   type Stretch,
@@ -27,6 +18,8 @@ const PHOTO_REM = 3.5;
 const GAP_REM = 0.375;
 const PITCH_REM = PHOTO_REM + GAP_REM;
 const SNAP_BESIDE_CHOSEN = 4;
+
+const startOf = (place: number) => `${GAP_REM + place * PITCH_REM}rem`;
 
 type Props = {
   selects: Select[];
@@ -59,14 +52,6 @@ export const PreviewPicker = memo(function PreviewPicker({ selects, chosen, onCh
     return () => resized.disconnect();
   }, [large, look]);
 
-  const moveFrom = (place: number, event: KeyboardEvent<HTMLInputElement>) => {
-    const next = selects[placeAfterKey(event, place, count) ?? -1];
-    if (next === undefined) return;
-    event.preventDefault();
-    flushSync(() => onChoose(next.id));
-    strip.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
-  };
-
   return (
     <fieldset className="min-w-0">
       <legend className="sr-only">Preview with</legend>
@@ -77,7 +62,6 @@ export const PreviewPicker = memo(function PreviewPicker({ selects, chosen, onCh
         view={large ? view : undefined}
         strip={strip}
         onScroll={() => flushSync(look)}
-        onKeyDown={moveFrom}
       />
     </fieldset>
   );
@@ -101,24 +85,26 @@ export function Strip({
   view,
   strip,
   onScroll,
-  onKeyDown,
 }: Props & {
   view: View | undefined;
   strip?: RefObject<HTMLDivElement | null>;
   onScroll?: () => void;
-  onKeyDown?: (place: number, event: KeyboardEvent<HTMLInputElement>) => void;
 }) {
   const count = selects.length;
   const placeOf = (id: string | undefined) => selects.findIndex((select) => select.id === id);
   const chosenPlace = placeOf(chosen);
   const snap = view && stretchToSnap(view);
   const places = view
-    ? placesToDraw(view, [chosenPlace, placeOf(view.focused)], count)
+    ? placesToDraw(
+        view,
+        [chosenPlace, placeOf(view.focused)].flatMap((place) => placesBeside(place, count)),
+        count,
+      )
     : placesIn({ from: 0, to: count }, count);
 
-  const after = count - (places.at(-1) ?? -1) - 1;
   const photo = cn(
-    "relative h-16 w-14 shrink-0 cursor-pointer",
+    view ? "absolute top-1.5" : "relative",
+    "h-16 w-14 shrink-0 cursor-pointer",
     !view && "snap-start scroll-ml-1.5",
     "overflow-hidden bg-muted has-[:checked]:outline-2 has-[:checked]:outline-offset-2 has-[:checked]:outline-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring",
   );
@@ -137,47 +123,38 @@ export function Strip({
           count={count}
         />
       )}
-      {places.map((place, n) => {
+      {places.map((place) => {
         const select = selects[place] as Select;
-        const leftOut = place - (places[n - 1] ?? -1) - 1;
         return (
-          <Fragment key={select.id}>
-            {leftOut > 0 && <LeftOut count={leftOut} />}
-            <label className={photo}>
-              <input
-                type="radio"
-                name="preview-select"
-                className="sr-only"
-                checked={select.id === chosen}
-                onChange={() => onChoose(select.id)}
-                {...(view && {
-                  value: select.id,
-                  "aria-posinset": place + 1,
-                  "aria-setsize": count,
-                  onKeyDown: (event) => onKeyDown?.(place, event),
-                })}
-              />
-              <img
-                src={`/api/selects/${select.id}/thumbnail`}
-                alt={select.fileName}
-                loading="lazy"
-                className="size-full object-cover"
-              />
-            </label>
-          </Fragment>
+          <label key={select.id} className={photo} style={view && { insetInlineStart: startOf(place) }}>
+            <input
+              type="radio"
+              name="preview-select"
+              className="sr-only"
+              checked={select.id === chosen}
+              onChange={() => onChoose(select.id)}
+              {...(view && {
+                value: select.id,
+                "aria-posinset": place + 1,
+                "aria-setsize": count,
+              })}
+            />
+            <img
+              src={`/api/selects/${select.id}/thumbnail`}
+              alt={select.fileName}
+              loading="lazy"
+              className="size-full object-cover"
+            />
+          </label>
         );
       })}
-      {after > 0 && <LeftOut count={after} />}
+      {view && (
+        <div
+          style={{ width: `${count * PITCH_REM - GAP_REM}rem` }}
+          className="h-16 shrink-0 bg-[linear-gradient(to_right,var(--muted)_3.5rem,transparent_3.5rem)] bg-size-[3.875rem_100%]"
+        />
+      )}
     </div>
-  );
-}
-
-function LeftOut({ count }: { count: number }) {
-  return (
-    <div
-      style={{ width: `${count * PITCH_REM - GAP_REM}rem` }}
-      className="h-16 shrink-0 bg-[linear-gradient(to_right,var(--muted)_3.5rem,transparent_3.5rem)] bg-size-[3.875rem_100%]"
-    />
   );
 }
 
@@ -185,7 +162,7 @@ const SnapPoints = memo(function SnapPoints({ from, to, count }: Stretch & { cou
   return placesIn({ from, to }, count).map((place) => (
     <span
       key={place}
-      style={{ insetInlineStart: `${GAP_REM + place * PITCH_REM}rem` }}
+      style={{ insetInlineStart: startOf(place) }}
       className="absolute top-0 size-px snap-start scroll-ml-1.5"
     />
   ));
