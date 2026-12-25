@@ -18,6 +18,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import * as files from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import sharp from "sharp";
@@ -934,6 +935,13 @@ describe("the inbox", () => {
         renameSync(replacement, join(inbox(), "photo"));
         return Reflect.apply(digest, this, ["hex"]);
       } as typeof digest);
+      const { stat } = files;
+      let changedAt: number | undefined;
+      const sameMoment = spyOn(files, "stat").mockImplementation((async (path: string) => {
+        const file = await stat(path);
+        changedAt ??= file.ctimeMs;
+        return Object.assign(file, { ctimeMs: changedAt });
+      }) as unknown as typeof stat);
       try {
         drop("portrait", "photo");
         stillFor(11);
@@ -941,6 +949,7 @@ describe("the inbox", () => {
         stillFor(11);
         expect(await looked.lookInInbox()).toEqual(ADDED);
       } finally {
+        sameMoment.mockRestore();
         hash.mockRestore();
         said.mockRestore();
       }
