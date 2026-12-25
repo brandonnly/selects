@@ -1,47 +1,64 @@
 import { describe, expect, test } from "bun:test";
-import { columnsIn, drawnItems, rowsNear, tallest } from "./grid";
+import { DRAW_ALL_UP_TO, drawnItems, viewFrom } from "./grid";
 
-const view = { columns: 3, tileHeight: 144, firstRow: 100, endRow: 102 };
+const page = {
+  gridTemplateColumns: "115.328px 115.328px 115.344px",
+  rowGap: "4px",
+  boxes: [
+    { top: 300, height: 144.15625 },
+    { top: 300, height: 144.171875 },
+  ],
+  top: 300,
+  viewport: 844,
+};
 
-test("columnsIn leaves out the empty column a tile makes when fewer columns fit than before", () => {
-  expect(columnsIn("115.328px 115.328px 115.344px")).toBe(3);
-  expect(columnsIn("114px 114px 114px 0px")).toBe(3);
-});
-
-describe("tallest", () => {
-  const far = { top: 270_000, height: 265.703125 };
-
-  test("leaves out boxes so far away that their height is rounded", () => {
-    const near = [
-      { top: 300, height: 265.671875 },
-      { top: 300, height: 265.6875 },
-    ];
-    expect(tallest([...near, far])).toBe(265.6875);
+describe("viewFrom", () => {
+  test("counts the columns and takes the tallest tile, as a row of the page does", () => {
+    expect(viewFrom(page)).toMatchObject({ columns: 3, tileHeight: 144.171875, firstRow: 0 });
   });
 
-  test("still answers after a jump that leaves every box far away", () => {
-    expect(tallest([{ top: -400_000, height: 265.6875 }, far])).toBe(265.703125);
-    expect(tallest([])).toBe(0);
-  });
-});
-
-describe("rowsNear", () => {
-  const near = (top: number) => rowsNear({ top, viewport: 800, rowHeight: 100, margin: 200 });
-
-  test("covers the screen and the margin on both sides", () => {
-    expect(near(-5000)).toEqual({ firstRow: 48, endRow: 60 });
+  test("leaves out the empty column a tile makes when fewer columns fit than before", () => {
+    const rotated = { ...page, gridTemplateColumns: "114px 114px 114px 0px" };
+    expect(viewFrom(rotated)).toMatchObject({ columns: 3 });
   });
 
-  test("starts at the first row while the grid begins on the screen", () => {
-    expect(near(300)).toEqual({ firstRow: 0, endRow: 7 });
+  test("leaves out a tile so far away that its height is rounded, unless there is no other", () => {
+    const far = { top: 270_000, height: 144.1875 };
+    expect(viewFrom({ ...page, boxes: [...page.boxes, far] })).toMatchObject({ tileHeight: 144.171875 });
+    expect(viewFrom({ ...page, boxes: [far] })).toMatchObject({ tileHeight: 144.1875 });
   });
 
-  test("has no rows while the grid is far below the screen", () => {
-    expect(near(30_000)).toEqual({ firstRow: 0, endRow: 0 });
+  test("reaches past the screen on both sides, and has no rows while the grid is far below it", () => {
+    const boxes = [{ top: 0, height: 100 }];
+    const view = { ...page, rowGap: "normal", boxes, viewport: 800 };
+    expect(viewFrom({ ...view, top: -50_000 })).toMatchObject({ firstRow: 487, endRow: 521 });
+    expect(viewFrom({ ...view, top: 50_000 })).toMatchObject({ firstRow: 0, endRow: 0 });
+  });
+
+  test.each([
+    ["no columns", { gridTemplateColumns: "none" }],
+    ["columns without a width", { gridTemplateColumns: "0px 0px 0px" }],
+    ["no tiles", { boxes: [] }],
+    ["tiles without a height", { boxes: [{ top: 0, height: 0 }] }],
+    ["a height that is not a number", { boxes: [{ top: 0, height: Number.NaN }] }],
+    ["a place that is not a number", { top: Number.NaN }],
+    ["a screen that is not a number", { viewport: Number.NaN }],
+  ])("draws everything when it measures %s", (_, wrong) => {
+    expect(viewFrom({ ...page, ...wrong })).toBe("all");
   });
 });
 
 describe("drawnItems", () => {
+  const view = { columns: 3, tileHeight: 144, firstRow: 100, endRow: 102 };
+
+  test("draws every item of an ordinary library, whatever was measured", () => {
+    for (const count of [0, 1, 5, DRAW_ALL_UP_TO]) {
+      const every = Array.from({ length: count }, (_, index) => index);
+      for (const measured of [undefined, "all", view] as const)
+        expect(drawnItems(count, measured, -1)).toEqual(every);
+    }
+  });
+
   test("draws the rows in view, and the ends of the list so Tab can enter it from either side", () => {
     expect(drawnItems(5000, view, -1)).toEqual([0, 300, 301, 302, 303, 304, 305, 4999]);
   });
@@ -49,17 +66,11 @@ describe("drawnItems", () => {
   test("keeps the focused item and its neighbours, wherever the view is", () => {
     expect(drawnItems(5000, view, 40)).toEqual([0, 39, 40, 41, 300, 301, 302, 303, 304, 305, 4999]);
     expect(drawnItems(5000, view, 306)).toEqual([0, 300, 301, 302, 303, 304, 305, 306, 307, 4999]);
+    expect(drawnItems(5000, view, 4999)).toEqual([0, 300, 301, 302, 303, 304, 305, 4998, 4999]);
   });
 
-  test("never goes past the list", () => {
-    const start = { ...view, firstRow: 0, endRow: 9 };
-    expect(drawnItems(5, start, 4)).toEqual([0, 1, 2, 3, 4]);
-    expect(drawnItems(1, start, 0)).toEqual([0]);
-    expect(drawnItems(0, start, -1)).toEqual([]);
-  });
-
-  test("draws one item to measure before there is a view", () => {
+  test("draws one item to measure at first, and everything when measuring failed", () => {
     expect(drawnItems(5000, undefined, -1)).toEqual([0]);
-    expect(drawnItems(0, undefined, -1)).toEqual([]);
+    expect(drawnItems(5000, "all", -1)).toHaveLength(5000);
   });
 });
