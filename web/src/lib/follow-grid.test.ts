@@ -41,7 +41,10 @@ const list = {
   getBoundingClientRect: () => ({ top: above - scrollY }),
   get children() {
     return tiles().map((tile) => ({
-      getBoundingClientRect: () => (tabHidden ? { top: 0, height: 0 } : tile),
+      getBoundingClientRect: () => {
+        tilesMeasured++;
+        return tabHidden ? { top: 0, height: 0 } : tile;
+      },
     }));
   },
 } as unknown as HTMLElement;
@@ -181,6 +184,8 @@ test("a scroll looks once and measures no tile, as it cannot change their height
   [looks, tilesMeasured] = [0, 0];
   scrollTo(5_000);
   expect([looks, tilesMeasured]).toEqual([1, 0]);
+  send("resize");
+  expect(tilesMeasured).toBeGreaterThan(0);
   expect(missingFromScreen()).toEqual([]);
 });
 
