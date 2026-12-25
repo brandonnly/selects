@@ -26,6 +26,7 @@ import { createGallery } from "./gallery";
 import { galleryRoutes } from "./gallery-routes";
 import { createInstagramApi, type InstagramApi, InstagramError, LIVE_INSTAGRAM_URL } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
+import { revalidate } from "./json-etag";
 import { createLibrary, duplicateMessage, errorKind, type Library } from "./library";
 import { createNotifier, NOTICE_HEADER } from "./notify";
 import { notifyRoutes } from "./notify-routes";
@@ -518,7 +519,7 @@ export function createApp(options: AppOptions) {
   const answer = async (request: Request) => {
     // Asked as a GET, so its headers are those of the GET; the server sends no body for a HEAD.
     const asked = request.method === "HEAD" ? new Request(request, { method: "GET" }) : request;
-    return compress(request, await routes.handle(asked));
+    return compress(request, await revalidate(request, await routes.handle(asked)));
   };
 
   return {
