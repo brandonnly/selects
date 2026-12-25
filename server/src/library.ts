@@ -429,25 +429,26 @@ export function createLibrary({
               : duplicateMessage(result.match),
             ...earlierUpload(result.match, options.fileName),
           };
-        case "reexport": {
-          const already = await heldAlready(path, options);
-          if (already !== undefined) return { status: "reexport", rejection: already };
-          mkdirSync(dirs.held, { recursive: true });
-          const held = join(dirs.held, randomUUID());
-          moveFile(path, held);
-          try {
-            const rejection = recordRejection(
-              { ...options, source: "upload", storedPath: held },
-              "reexport",
-              result.match,
-            );
-            return { status: "reexport", rejection };
-          } catch (error) {
-            // Unrecorded, a held file could never be reviewed.
-            rmSync(held, { force: true });
-            throw error;
-          }
-        }
+        case "reexport":
+          return serially(async () => {
+            const already = await heldAlready(path, options);
+            if (already !== undefined) return { status: "reexport", rejection: already };
+            mkdirSync(dirs.held, { recursive: true });
+            const held = join(dirs.held, randomUUID());
+            moveFile(path, held);
+            try {
+              const rejection = recordRejection(
+                { ...options, source: "upload", storedPath: held },
+                "reexport",
+                result.match,
+              );
+              return { status: "reexport", rejection };
+            } catch (error) {
+              // Unrecorded, a held file could never be reviewed.
+              rmSync(held, { force: true });
+              throw error;
+            }
+          });
       }
     },
 

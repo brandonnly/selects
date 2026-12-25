@@ -18,6 +18,7 @@ type UploadItem = {
   name: string;
   progress: number;
   state: "waiting" | "uploading" | "reading" | "disconnected" | "done";
+  lostConnection?: true;
   result?: UploadResponse;
 };
 
@@ -103,7 +104,7 @@ export function LibraryScreen() {
               onProgress: (progress) =>
                 update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
             }),
-          () => update(key, { state: "disconnected", progress: 0 }),
+          () => update(key, { state: "disconnected", lostConnection: true, progress: 0 }),
         );
         update(key, { state: "done", progress: 1, result });
         answered.current.push(result);
@@ -191,7 +192,8 @@ export function LibraryScreen() {
             )}
           </div>
           <p role="status" className="sr-only">
-            {uploads.some(({ state }) => state === "disconnected") && WAITING_FOR_CONNECTION}
+            {uploads.some(({ state, lostConnection }) => lostConnection && state !== "done") &&
+              WAITING_FOR_CONNECTION}
           </p>
           <ul className="flex flex-col divide-y border-t">
             {uploads.map((item) => (
