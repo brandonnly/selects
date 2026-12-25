@@ -1,5 +1,6 @@
-import { type ComponentProps, type ComponentType, lazy, Suspense, useState } from "react";
+import { type ComponentProps, type ComponentType, useState } from "react";
 import type { LibraryMap } from "./library-map";
+import { lazyCode, PromptSuspense } from "./prompt-suspense";
 
 type MapProps = ComponentProps<typeof LibraryMap>;
 
@@ -11,7 +12,7 @@ const SPACE =
 let latest = attempt();
 
 function attempt() {
-  return lazy<ComponentType<MapProps & { onRetry: () => void }>>(async () => {
+  return lazyCode<ComponentType<MapProps & { onRetry: () => void }>>(async () => {
     try {
       const { LibraryMap } = await import("./library-map");
       return { default: LibraryMap };
@@ -40,7 +41,7 @@ function MapFailed({ onRetry }: { onRetry: () => void }) {
 export function LazyLibraryMap(props: MapProps) {
   const [Current, setCurrent] = useState(() => latest);
   return (
-    <Suspense
+    <PromptSuspense
       fallback={
         <p role="status" className={`${SPACE} text-muted-foreground`}>
           Loading…
@@ -48,6 +49,6 @@ export function LazyLibraryMap(props: MapProps) {
       }
     >
       <Current {...props} onRetry={() => setCurrent(latest)} />
-    </Suspense>
+    </PromptSuspense>
   );
 }

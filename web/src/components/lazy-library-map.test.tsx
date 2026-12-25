@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { join } from "node:path";
 import { renderToReadableStream, renderToString } from "react-dom/server";
+import { fakePage } from "@/fake-page";
 import { LazyLibraryMap } from "./lazy-library-map";
 
 const src = join(import.meta.dir, "..");
@@ -42,6 +43,22 @@ describe("LazyLibraryMap", () => {
     await stream.allReady;
     return new Response(stream).text();
   };
+
+  test("shows what came of loading it without a hold", async () => {
+    mock.module("./library-map", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    const page = await fakePage();
+    try {
+      page.render(map);
+      await page.turns(() => page.text() !== "");
+      expect(page.text()).toBe("Loading…");
+      await page.turns(() => page.text() !== "Loading…");
+      expect(page.text()).toContain("load the map.");
+    } finally {
+      await page.close();
+    }
+  });
 
   test("says it is loading, then why there is no map, and loads it on the next attempt", async () => {
     mock.module("./library-map", () => {

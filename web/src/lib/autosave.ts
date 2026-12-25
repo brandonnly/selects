@@ -5,9 +5,14 @@ export type SaveState = { state: "idle" | "saving" | "saved" } | { state: "faile
 
 type Answer = { error: { status: unknown; value: unknown } | null };
 
-/** `value`, once it has stopped changing for `ms`. */
+/** `value`, once it has stopped changing for `ms`. The first one that is not undefined comes at once. */
 export function useSettled<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
+  const [started, setStarted] = useState(value !== undefined);
+  if (!started && value !== undefined) {
+    setStarted(true);
+    setSettled(value);
+  }
   const update = useMemo(() => debounce(setSettled, ms), [ms]);
   useEffect(() => update(value), [value, update]);
   useEffect(() => update.cancel, [update]);
