@@ -1,9 +1,14 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import rootPackage from "../../package.json";
 import type { FrameRenderer, FrameSettings, FrameSource } from "./frame";
 import { OVERRIDE_DIR } from "./typefaces";
+
+/**
+ * New at each start, so a tag never outlives the code that rendered its frame: the renderer, the
+ * bundled fonts and sharp change only with a restart.
+ */
+const STARTED = randomUUID();
 
 export type FrameInputs = {
   source: FrameSource;
@@ -15,8 +20,8 @@ export type FrameInputs = {
 
 /**
  * The ETag of a frame, made without rendering it: a hash of everything the image depends on.
- * The app's version stands for the renderer and the bundled fonts. Undefined when the original
- * is missing or a file cannot be looked at: rendering then finds out what is wrong.
+ * Undefined when the original is missing or a file cannot be looked at: rendering then finds
+ * out what is wrong.
  */
 export function frameEtag({ source, settings, width, renderer, dataDir }: FrameInputs): string | undefined {
   try {
@@ -24,7 +29,7 @@ export function frameEtag({ source, settings, width, renderer, dataDir }: FrameI
     if (original === null) return undefined;
     const font = renderer.fontOverride();
     const inputs = {
-      version: rootPackage.version,
+      started: STARTED,
       source,
       original,
       settings,
