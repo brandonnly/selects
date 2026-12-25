@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type Connection, createResender } from "./resend";
 import { createBatches, type UploadResponse, uploadFile } from "./upload";
 
+type Added = Extract<UploadResponse, { status: "added" }>;
+
 const MB = 1024 * 1024;
 const MINUTE = 60_000;
 const photo = new Blob(["a photo"]);
@@ -27,12 +29,12 @@ function setup() {
 
 /** Sends that end as `results` say, the last one for every send after it. */
 function sends(...results: UploadResponse[]) {
-  const resentAfter: (number | undefined)[] = [];
-  const send = async (after?: number) => {
-    resentAfter.push(after);
+  let count = 0;
+  const send = async () => {
+    count++;
     return (results.length > 1 ? results.shift() : results[0]) as UploadResponse;
   };
-  return { send, resentAfter };
+  return { send, count: () => count };
 }
 
 describe("sending a file again", () => {
@@ -44,23 +46,22 @@ describe("sending a file again", () => {
       { status: "failed", message: "Upload failed (500)." },
     ];
     for (const given of answers) {
-      const { send, resentAfter } = sends(given);
+      const { send, count } = sends(given);
       expect(await resend(photo, send, () => waits.push(-1))).toBe(given);
-      expect(resentAfter).toEqual([undefined]);
+      expect(count()).toBe(1);
     }
     expect(waits).toEqual([]);
   });
 
-  test("waits longer each time until the server answers, and says it is a resend", async () => {
+  test("waits longer each time until the server answers", async () => {
     const { resend, waits } = setup();
-    const { send, resentAfter } = sends(lost(), lost(), lost(), lost(), lost(), lost(), answer);
+    const { send, count } = sends(lost(), lost(), lost(), lost(), lost(), lost(), answer);
     let shown = 0;
 
     expect(await resend(photo, send, () => shown++)).toBe(answer);
     expect(waits).toEqual([1000, 2000, 4000, 8000, 10_000, 10_000]);
     expect(shown).toBe(6);
-    expect(resentAfter[0]).toBeUndefined();
-    expect(resentAfter.slice(1).every((after) => typeof after === "number" && after >= 0)).toBe(true);
+    expect(count()).toBe(7);
   });
 
   test("outlasts three minutes without a connection, and gives up after five", async () => {
@@ -82,7 +83,7 @@ describe("sending a file again", () => {
 
     const next = sends(lost());
     await resend(photo, next.send, () => {});
-    expect(next.resentAfter).toHaveLength(1);
+    expect(next.count()).toBe(1);
     expect(now()).toBe(gaveUpAt);
 
     await resend(photo, sends(answer).send, () => {});
@@ -119,11 +120,38 @@ describe("sending a file again", () => {
     const moved = {
       slice: () => ({ arrayBuffer: () => Promise.reject(new Error("NotReadableError")) }),
     } as unknown as Blob;
-    const { send, resentAfter } = sends(lost());
+    const { send, count } = sends(lost());
 
     expect(await resend(moved, send, () => {})).toEqual(lost());
-    expect(resentAfter).toHaveLength(1);
+    expect(count()).toBe(1);
     expect(waits).toEqual([]);
+  });
+});
+
+describe("a photo stored by a send whose answer was lost", () => {
+  const select = { id: "one", fileName: "photo.jpg" } as Added["select"];
+  const again = (addedMsAgo: number): UploadResponse => ({ ...answer, earlier: { select, addedMsAgo } });
+
+  test("counts as added when the file is sent again, by the page or by the browser", async () => {
+    for (const results of [[lost(), again(0)], [again(0)]]) {
+      const { resend } = setup();
+      expect(await resend(photo, sends(...results).send, () => {})).toEqual({ status: "added", select });
+    }
+  });
+
+  test("is a duplicate when it was there before the first send, or no upload of it is known", async () => {
+    for (const given of [again(MINUTE), answer]) {
+      const { resend } = setup();
+      expect(await resend(photo, sends(lost(), given).send, () => {})).toBe(given);
+    }
+  });
+
+  test("is a duplicate when another file of the batch added it", async () => {
+    const { resend } = setup();
+    await resend(photo, sends({ status: "added", select }).send, () => {});
+
+    const second = again(0);
+    expect(await resend(photo, sends(second).send, () => {})).toBe(second);
   });
 });
 
@@ -179,11 +207,10 @@ describe("uploading through a connection", () => {
     await createBatches(2)(
       files,
       async (file) => {
-        const send = (resentAfter?: number) =>
+        const send = () =>
           uploadFile(file, {
             alreadyPosted: true,
             onProgress: (fraction) => log.push(`${file.name} ${fraction}`),
-            resentAfter,
           });
         const result = await (resend?.(file, send, () => log.push(`${file.name} waits`)) ?? send());
         log.push(`${file.name} ${result.status}`);
@@ -219,6 +246,5 @@ describe("uploading through a connection", () => {
       "a.jpg",
       "b.jpg",
     ]);
-    expect(sent.filter(({ url }) => url.includes("&resentAfter="))).toHaveLength(4);
   });
 });

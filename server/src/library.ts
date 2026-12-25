@@ -78,10 +78,13 @@ export type IngestResult =
   | { status: "duplicate"; match: Match; markedPosted: boolean }
   | { status: "reexport"; match: Match };
 
+/** Lets the sender tell a photo it has just added, whose answer was lost, from an older one. */
+export type EarlierUpload = { select: Select; addedMsAgo: number };
+
 export type UploadResult =
   | { status: "added"; select: Select }
   | { status: "unsupported"; message: string }
-  | { status: "duplicate"; message: string }
+  | { status: "duplicate"; message: string; earlier?: EarlierUpload }
   | { status: "reexport"; rejection: Rejection };
 
 export type AcceptResult = IngestResult | { status: "not-found" } | { status: "gone" };
@@ -361,33 +364,26 @@ export function createLibrary({
 
   let scanning: Promise<ScanResult> | undefined;
 
-  /**
-   * What an upload whose answer was lost had already done, when the same file under the same name
-   * arrives again: the select it added, or the re-export it held.
-   */
-  async function doneBefore(
+  /** The upload that added the select a duplicate matches, when it had the same name. */
+  function earlierUpload(match: Match, fileName: string): { earlier: EarlierUpload } | undefined {
+    const found = match.selectId === null ? null : selectRow(match.selectId);
+    if (found === null || found.source !== "upload" || found.file_name !== fileName) return undefined;
+    return { earlier: { select: toSelect(found), addedMsAgo: Date.now() - Date.parse(found.added_at) } };
+  }
+
+  /** The rejection already holding this very upload: it arrives again when its answer was lost. */
+  async function heldAlready(
     path: string,
-    fileName: string,
-    since: number,
-    result: IngestResult,
-  ): Promise<UploadResult | undefined> {
-    if (result.status === "duplicate" && result.match.selectId !== null) {
-      const found = selectRow(result.match.selectId);
-      if (found === null || found.source !== "upload" || found.file_name !== fileName) return undefined;
-      return Date.parse(found.added_at) >= since ? { status: "added", select: toSelect(found) } : undefined;
-    }
-    if (result.status === "reexport") {
-      const held = db
-        .query<RejectionRow, [string, string]>(
-          `SELECT * FROM rejections WHERE source = 'upload' AND reason = 'reexport'
-             AND file_name = ? AND rejected_at >= ?`,
-        )
-        .all(fileName, new Date(since).toISOString());
-      for (const row of held) {
-        if (row.stored_path !== null && (await sameBytes(path, row.stored_path))) {
-          return { status: "reexport", rejection: toRejection(row) };
-        }
-      }
+    options: { fileName: string; alreadyPosted: boolean },
+  ): Promise<Rejection | undefined> {
+    const held = db
+      .query<RejectionRow, [string, 0 | 1]>(
+        `SELECT * FROM rejections WHERE source = 'upload' AND reason = 'reexport'
+           AND file_name = ? AND already_posted = ?`,
+      )
+      .all(options.fileName, options.alreadyPosted ? 1 : 0);
+    for (const row of held) {
+      if (row.stored_path !== null && (await sameBytes(path, row.stored_path))) return toRejection(row);
     }
     return undefined;
   }
@@ -417,13 +413,9 @@ export function createLibrary({
      */
     async addUpload(
       path: string,
-      { resentSince, ...options }: { fileName: string; alreadyPosted: boolean; resentSince?: number },
+      options: { fileName: string; alreadyPosted: boolean },
     ): Promise<UploadResult> {
       const result = await ingest(path, { ...options, source: "upload" });
-      if (resentSince !== undefined) {
-        const done = await doneBefore(path, options.fileName, resentSince, result);
-        if (done !== undefined) return done;
-      }
       switch (result.status) {
         case "added":
           return result;
@@ -435,8 +427,11 @@ export function createLibrary({
             message: result.markedPosted
               ? `${duplicateMessage(result.match)} Marked as already posted.`
               : duplicateMessage(result.match),
+            ...earlierUpload(result.match, options.fileName),
           };
         case "reexport": {
+          const already = await heldAlready(path, options);
+          if (already !== undefined) return { status: "reexport", rejection: already };
           mkdirSync(dirs.held, { recursive: true });
           const held = join(dirs.held, randomUUID());
           moveFile(path, held);

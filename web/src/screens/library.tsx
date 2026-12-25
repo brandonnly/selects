@@ -95,12 +95,11 @@ export function LibraryScreen() {
         update(key, { state: "uploading" });
         const result = await resend(
           file,
-          (resentAfter) =>
+          () =>
             uploadFile(file, {
               alreadyPosted: markPosted,
               onProgress: (progress) =>
                 update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
-              resentAfter,
             }),
           () => update(key, { state: "disconnected", progress: 0 }),
         );

@@ -20,16 +20,10 @@ const READING_MS = 240_000;
  */
 export function uploadFile(
   file: File,
-  options: {
-    alreadyPosted: boolean;
-    onProgress: (fraction: number) => void;
-    /** Milliseconds since this file was first sent, when that send got no answer. */
-    resentAfter?: number;
-  },
+  options: { alreadyPosted: boolean; onProgress: (fraction: number) => void },
 ): Promise<UploadResponse> {
   const query = new URLSearchParams({ name: file.name });
   if (options.alreadyPosted) query.set("alreadyPosted", "true");
-  if (options.resentAfter !== undefined) query.set("resentAfter", String(options.resentAfter));
 
   return new Promise((resolve) => {
     const request = new XMLHttpRequest();

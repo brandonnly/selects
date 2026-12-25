@@ -34,20 +34,32 @@ const browserConnection: Connection = {
  */
 export function createResender(connection: Connection = browserConnection) {
   let batchFailingSince: number | undefined;
+  const added = new Set<string>();
+
+  /** A photo added since its first send was added by a send whose answer was lost. */
+  const settle = (result: UploadResponse, sinceFirstSent: number): UploadResponse => {
+    let settled = result;
+    if (result.status === "duplicate" && result.earlier !== undefined) {
+      const { select, addedMsAgo } = result.earlier;
+      if (addedMsAgo <= sinceFirstSent && !added.has(select.id)) settled = { status: "added", select };
+    }
+    if (settled.status === "added") added.add(settled.select.id);
+    return settled;
+  };
 
   return async (
     file: Blob,
-    send: (resentAfter?: number) => Promise<UploadResponse>,
+    send: () => Promise<UploadResponse>,
     onWait: () => void,
   ): Promise<UploadResponse> => {
     const firstSentAt = Date.now();
     let failingSince: number | undefined;
     let costly = 0;
     for (let resends = 0; ; resends++) {
-      const result = await send(resends === 0 ? undefined : Math.max(0, Date.now() - firstSentAt));
+      const result = await send();
       if (result.status !== "failed" || result.lostAfterBytes === undefined) {
         batchFailingSince = undefined;
-        return result;
+        return settle(result, Date.now() - firstSentAt);
       }
       const now = connection.now();
       if (result.lostAfterBytes >= COSTLY_BYTES) {
