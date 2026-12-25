@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-tests a built Selects image on this machine's platform: it starts from an empty volume
-# in fake mode as a non-root user, passes its own health check, serves the UI and the PWA files,
-# renders a frame with sharp and the bundled fonts, keeps the password gate shut, and stops
-# cleanly on SIGTERM.
+# in fake mode as a non-root user, passes its own health check and fails it when the server hangs
+# or answers 503, serves the UI and the PWA files, renders a frame with sharp and the bundled
+# fonts, keeps the password gate shut, and stops cleanly on SIGTERM.
 #
 # Usage: smoke-test-image.sh <image>
 set -euo pipefail
@@ -13,10 +13,11 @@ run=selects-smoke-$$-$RANDOM
 open=$run-open
 locked=$run-locked
 other=$run-other-user
+broken=$run-broken
 work=$(mktemp -d)
 
 cleanup() {
-  docker rm --force "$open" "$locked" "$other" >/dev/null 2>&1 || true
+  docker rm --force "$open" "$locked" "$other" "$broken" >/dev/null 2>&1 || true
   docker volume rm --force "$open" "$locked" >/dev/null 2>&1 || true
   rm -rf "$work" 2>/dev/null || sudo rm -rf "$work" 2>/dev/null || true
 }
@@ -39,7 +40,7 @@ start() {
   shift 2
   docker volume create "$name" >/dev/null
   docker run --detach --name "$name" --volume "$name:/data" --publish "127.0.0.1:$port:3000" \
-    --health-interval 2s --health-start-interval 250ms "$@" "$image" >/dev/null
+    "$@" "$image" >/dev/null
 }
 
 wait_healthy() {
@@ -57,6 +58,15 @@ wait_healthy() {
   fail "$name did not become healthy (health: $status)" "$name"
 }
 
+wait_unhealthy() {
+  local name=$1
+  for _ in $(seq 1 120); do
+    if [ "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = unhealthy ]; then return 0; fi
+    sleep 0.25
+  done
+  fail "$name did not become unhealthy" "$name"
+}
+
 # The content type of a path, or fails when it does not answer with the status given.
 content_type() {
   local url=$1 want=$2 got
@@ -71,6 +81,8 @@ docker image inspect --format '{{json .Config.Env}}' "$image" | grep -q 'INSTAGR
   fail "the image sets INSTAGRAM_API; it must leave it unset, which is fake mode"
 docker image inspect --format '{{json .Config.Volumes}}' "$image" | grep -q '"/data"' || fail "/data is not a volume"
 check "the image runs as bun, declares /data and leaves INSTAGRAM_API unset"
+docker image inspect --format '{{json .Config.Healthcheck}}' "$image" |
+  jq --exit-status '.StartInterval == 1000000000' >/dev/null || fail "the image does not check its health every second while it starts"
 
 # Without a password.
 start "$open" 3000
@@ -127,10 +139,21 @@ check "with a password, only the health check, the manifest and the icons answer
 mkdir "$work/data"
 sudo chown 99:100 "$work/data"
 docker run --detach --name "$other" --user 99:100 --volume "$work/data:/data" \
-  --publish 127.0.0.1:3002:3000 --health-interval 2s --health-start-interval 250ms "$image" >/dev/null
+  --publish 127.0.0.1:3002:3000 --health-interval 1s --health-retries 1 "$image" >/dev/null
 wait_healthy "$other"
 [ "$(docker exec "$other" id -u)" = 99 ] || fail "the server does not run as the user given" "$other"
 docker exec "$other" test -f /data/selects.db || fail "the database is not in the mounted folder" "$other"
 check "it runs as another user on a folder of the host's"
+
+docker kill --signal STOP "$other" >/dev/null
+wait_unhealthy "$other"
+check "a server that hangs turns it unhealthy"
+
+docker run --detach --name "$broken" --env PORT=4000 --health-interval 1s --health-retries 1 \
+  --entrypoint bun "$image" \
+  -e 'let left = 4; Bun.serve({ port: 4000, fetch: () => new Response("", { status: left-- > 0 ? 200 : 503 }) })' >/dev/null
+wait_healthy "$broken"
+wait_unhealthy "$broken"
+check "a server that answers 503 turns it unhealthy"
 
 echo "The image passed its smoke test."
