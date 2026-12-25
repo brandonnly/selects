@@ -2,7 +2,7 @@ import type { PrivacyZone, Rejection, Select } from "@selects/server";
 import { FolderInput, LayoutGrid, Map as MapIcon, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api";
-import { LibraryMap } from "@/components/library-map";
+import { LazyLibraryMap } from "@/components/lazy-library-map";
 import { SelectDetails } from "@/components/select-details";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -231,7 +231,7 @@ export function LibraryScreen() {
         )}
         <TabsContent value="map">
           {selects !== undefined && selects.length > 0 && (
-            <LibraryMap selects={selects} zones={zones} onOpen={setOpen} />
+            <LazyLibraryMap selects={selects} zones={zones} onOpen={setOpen} />
           )}
         </TabsContent>
         <TabsContent value="grid" forceMount className="data-[state=inactive]:hidden">
