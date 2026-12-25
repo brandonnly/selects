@@ -27,7 +27,9 @@ behind the optional password, and how the arm64 image is built and checked.
   the folder cannot be written.
 - **Fake mode stays the default.** The image leaves `INSTAGRAM_API` unset.
 - **Bun is PID 1**, started in exec form, so `docker stop`'s SIGTERM reaches the server's own
-  shutdown. The health check runs `bun -e` against `/api/health`: the image has no curl.
+  shutdown.
+- **The health check is bash asking `/api/health` over `/dev/tcp`**: the image has no curl, and
+  bash is far lighter to start than Bun.
 - **Behind the password, three things answer without a session**, all reads: `/api/health`,
   which then says only `{"status": "ok"}` or `{"status": "error"}` (the version and schema stay
   behind the password), and the web manifest and icons copied from `brand/favicon`, which
