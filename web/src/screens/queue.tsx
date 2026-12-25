@@ -1,6 +1,6 @@
 import type { Run, Select } from "@selects/server";
 import { CalendarDays, Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { api } from "@/api";
@@ -112,15 +112,11 @@ export function QueueScreen() {
     );
   };
 
-  const nextUp = useMemo(
-    () =>
-      new Set(
-        (view?.upcoming ?? [])
-          .filter((run) => run.state === "planned" && run.selectId !== null)
-          .map((run) => run.selectId as string),
-      ),
-    [view],
-  );
+  const planned = (view?.upcoming ?? [])
+    .filter((run) => run.state === "planned" && run.selectId !== null)
+    .map((run) => run.selectId)
+    .join(" ");
+  const nextUp = useMemo(() => new Set(planned.split(" ")), [planned]);
 
   return (
     <Screen title="Queue" hideTitle={view !== undefined}>
@@ -191,7 +187,8 @@ export function QueueScreen() {
                 </p>
               )}
               {queue.queue.length > 0 && (
-                <QueueList
+                <StillQueueList
+                  view={queue}
                   selects={queue.queue}
                   nextUp={nextUp}
                   onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
@@ -204,7 +201,8 @@ export function QueueScreen() {
                   }}
                 />
               )}
-              <Pool
+              <StillPool
+                view={queue}
                 pool={queue.pool}
                 onAdd={(select) =>
                   changeQueue({
@@ -711,3 +709,12 @@ function Mount({ node }: { node: HTMLElement }) {
   }, [node]);
   return <div ref={host} />;
 }
+
+type OfQueue = { view: QueueView; nextUp?: ReadonlySet<string> };
+const sameQueue = (before: OfQueue, now: OfQueue) => before.view === now.view && before.nextUp === now.nextUp;
+// A new handler alone draws nothing: the handlers read `view` and nothing else that changes.
+const StillQueueList = memo(
+  (props: ComponentProps<typeof QueueList> & OfQueue) => <QueueList {...props} />,
+  sameQueue,
+);
+const StillPool = memo((props: ComponentProps<typeof Pool> & OfQueue) => <Pool {...props} />, sameQueue);
