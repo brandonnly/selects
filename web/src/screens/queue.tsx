@@ -16,7 +16,7 @@ import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { pollWhileVisible } from "@/lib/polling";
 import { createSaves } from "@/lib/saves";
-import { describeRun, move, slotTime } from "@/lib/schedule";
+import { backInPool, describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
 /** How often next up and recent slots are checked again: the schedule runs every half minute. */
@@ -60,21 +60,20 @@ export function QueueScreen() {
   );
 
   // Queue changes go one after another, and one that a newer change has replaced is not sent: each
-  // save holds the whole queue. Only the answer to the latest is shown. A read is shown only if no
-  // change was started or waiting while it ran, and no read that began after it has been shown: an
-  // older read never replaces a newer queue.
+  // save holds the whole queue. Only the answer to the latest counts: it says what was saved, and
+  // the queue is read again when that is not what shows. A read waits for the changes on their way,
+  // and is shown only if no change was started while it ran and no read that began after it has been
+  // shown: an older read never replaces a newer queue.
   const [saves] = useState(createSaves);
   const reads = useRef(0);
   const shownRead = useRef(0);
-  const loadQueue = useCallback(async () => {
+  const readQueue = useCallback(async () => {
     const mine = saves.started();
-    const quiet = () => mine === saves.started() && saves.waiting() === 0;
-    if (!quiet()) return;
     const read = ++reads.current;
     let failed = true;
     try {
       const { data, error } = await api.queue.get();
-      if (data && quiet() && read > shownRead.current) {
+      if (data && mine === saves.started() && read > shownRead.current) {
         shownRead.current = read;
         setQueue(data);
       }
@@ -83,17 +82,18 @@ export function QueueScreen() {
     // How a read went says nothing about now once a later one has been shown.
     if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
   }, [saves]);
+  const loadQueue = useCallback(() => saves.whenOver(() => void readQueue()), [saves, readQueue]);
   const retry = () => {
     void loadSchedule();
-    void loadQueue();
+    loadQueue();
   };
 
   useEffect(() => {
     void loadSchedule();
-    void loadQueue();
+    loadQueue();
     return pollWhileVisible(() => {
       void loadSchedule();
-      void loadQueue();
+      loadQueue();
     }, POLL_MS);
   }, [loadSchedule, loadQueue]);
 
@@ -102,10 +102,11 @@ export function QueueScreen() {
     const selectIds = next.queue.map((select) => select.id);
     void saves.save(
       // Next up changes with the queue: a schedule read overlapping it is not shown.
-      () => track(fresh, () => api.queue.put({ selectIds })),
+      () => track(fresh, () => api.queue.put({ selectIds }, { query: { answer: "ids" } })),
       ({ answer: { data, error } }) => {
         setQueueError(error !== null);
-        if (data) setQueue(data);
+        const saved = data && "selectIds" in data ? data.selectIds : undefined;
+        if (!error && saved?.join() !== selectIds.join()) loadQueue();
         void loadSchedule();
       },
       () => setQueueError(true),
@@ -199,7 +200,7 @@ export function QueueScreen() {
                     const removed = queue.queue.find((select) => select.id === id);
                     changeQueue({
                       queue: queue.queue.filter((select) => select.id !== id),
-                      pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
+                      pool: removed === undefined ? queue.pool : backInPool(queue.pool, removed),
                     });
                   }}
                 />

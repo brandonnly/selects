@@ -6,11 +6,16 @@ export function createSaves() {
   let turn: Promise<void> = Promise.resolve();
   let started = 0;
   let waiting = 0;
+  let afterLast: (() => void) | undefined;
   return {
     /** How many saves were asked for so far, sent or not. */
     started: () => started,
     /** How many of them are on their way or waiting for their turn. */
     waiting: () => waiting,
+    whenOver(read: () => void) {
+      if (waiting === 0) read();
+      else afterLast = read;
+    },
     /** Resolves once this save is over. Only the latest one's answer or failure is passed on. */
     save<T>(send: () => Promise<T>, onAnswer: (answer: T) => void, onFailure: () => void): Promise<void> {
       const mine = ++started;
@@ -27,6 +32,11 @@ export function createSaves() {
           if (mine === started) onFailure();
         } finally {
           waiting--;
+          if (waiting === 0) {
+            const read = afterLast;
+            afterLast = undefined;
+            read?.();
+          }
         }
       })();
       return turn;

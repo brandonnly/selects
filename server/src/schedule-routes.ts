@@ -133,11 +133,13 @@ export function scheduleRoutes({ scheduler, library, captures, settings }: Sched
       .get("/api/queue", queueView)
       .put(
         "/api/queue",
-        ({ body }) => {
-          scheduler.setQueue(body.selectIds);
-          return queueView();
+        ({ body, query }) => {
+          const selectIds = scheduler.setQueue(body.selectIds);
+          // A page loaded before an update does not ask for IDs, and breaks on anything but the whole view.
+          return query.answer === "ids" ? { selectIds } : queueView();
         },
         {
+          query: t.Object({ answer: t.Optional(t.Literal("ids")) }),
           body: t.Object(
             { selectIds: t.Array(t.String({ maxLength: 64 }), { maxItems: 10_000 }) },
             { additionalProperties: false },

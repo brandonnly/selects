@@ -286,6 +286,28 @@ describe("the queue", () => {
     expect((await request("/api/queue")).body.queue.map((select: Body) => select.id)).toEqual([a, c]);
   });
 
+  test("a change that asks for IDs is answered with those saved, and with fewer reads", async () => {
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+    const query = spyOn(db, "query");
+    const change = async (path: string, selectIds: string[]) => {
+      query.mockClear();
+      const { status, body } = await send("PUT", path, { selectIds });
+      return { status, body, statements: query.mock.calls.length };
+    };
+
+    const ids = await change("/api/queue?answer=ids", [b, "no-such-select", a, b]);
+    const view = await change("/api/queue", [b, a]);
+
+    expect(ids).toMatchObject({ status: 200, body: { selectIds: [b, a] } });
+    expect(Object.keys(ids.body)).toEqual(["selectIds"]);
+    expect(view.body.queue.map((select: Body) => select.id)).toEqual([b, a]);
+    expect(ids.statements).toBeLessThan(view.statements);
+    expect(await change("/api/queue?answer=ids", [])).toMatchObject({ body: { selectIds: [] } });
+    expect((await change("/api/queue?answer=all", [a])).status).toBe(422);
+    expect((await request("/api/queue")).body.queue).toEqual([]);
+  });
+
   test("shows selects as the Library does, the rest of the pool oldest first", async () => {
     const a = await addSelect("portrait");
     const b = await addSelect("landscape");
