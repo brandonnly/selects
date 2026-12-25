@@ -1,9 +1,10 @@
 import type { PrivacyZone, Rejection, Select } from "@selects/server";
 import { FolderInput, LayoutGrid, Map as MapIcon, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
 import { LazyLibraryMap } from "@/components/lazy-library-map";
 import { SelectDetails } from "@/components/select-details";
+import { SelectGrid } from "@/components/select-grid";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -116,6 +117,18 @@ export function LibraryScreen() {
     setScan({ state: "done", message });
     await refresh();
   };
+
+  const grid = useMemo(
+    () => (
+      <SelectGrid
+        selects={selects ?? []}
+        className="grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-5 lg:gap-2"
+      >
+        {(select) => <SelectTile select={select} onOpen={setOpen} />}
+      </SelectGrid>
+    ),
+    [selects],
+  );
 
   const finished = uploads.filter((item) => item.state === "done");
 
@@ -235,35 +248,7 @@ export function LibraryScreen() {
           )}
         </TabsContent>
         <TabsContent value="grid" forceMount className="data-[state=inactive]:hidden">
-          <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-5 lg:gap-2">
-            {selects?.map((select) => (
-              <li key={select.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(select)}
-                  className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <img
-                    src={`/api/selects/${select.id}/thumbnail`}
-                    alt={select.fileName}
-                    loading="lazy"
-                    className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
-                  />
-                  {(select.alreadyPosted || select.post !== null) && (
-                    <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] bg-background/95 px-1 py-0.5 text-[11px] font-medium text-foreground">
-                      {select.alreadyPosted
-                        ? "Already posted"
-                        : select.post === "published"
-                          ? "Posted"
-                          : select.post === "unconfirmed"
-                            ? "Needs checking"
-                            : "Posting"}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {grid}
         </TabsContent>
       </Tabs>
 
@@ -280,7 +265,41 @@ export function LibraryScreen() {
   );
 }
 
-function UploadRow({ item }: { item: UploadItem }) {
+const SelectTile = memo(function SelectTile({
+  select,
+  onOpen,
+}: {
+  select: Select;
+  onOpen: (select: Select) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(select)}
+      className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <img
+        src={`/api/selects/${select.id}/thumbnail`}
+        alt={select.fileName}
+        loading="lazy"
+        className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
+      />
+      {(select.alreadyPosted || select.post !== null) && (
+        <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] bg-background/95 px-1 py-0.5 text-[11px] font-medium text-foreground">
+          {select.alreadyPosted
+            ? "Already posted"
+            : select.post === "published"
+              ? "Posted"
+              : select.post === "unconfirmed"
+                ? "Needs checking"
+                : "Posting"}
+        </span>
+      )}
+    </button>
+  );
+});
+
+const UploadRow = memo(function UploadRow({ item }: { item: UploadItem }) {
   const { text, tone } = uploadStatus(item);
   return (
     <li className="flex flex-col gap-1.5 px-3 py-2.5">
@@ -302,8 +321,8 @@ function UploadRow({ item }: { item: UploadItem }) {
           className="h-1.5 overflow-hidden rounded-full bg-muted"
         >
           <div
-            className="h-full bg-primary transition-[width]"
-            style={{ width: `${item.progress * 100}%` }}
+            className="h-full bg-primary transition-transform"
+            style={{ transform: `translateX(${(item.progress - 1) * 100}%)` }}
           />
         </div>
       )}
@@ -317,7 +336,7 @@ function UploadRow({ item }: { item: UploadItem }) {
       </p>
     </li>
   );
-}
+});
 
 function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | "error" } {
   switch (item.state) {
