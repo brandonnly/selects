@@ -21,6 +21,12 @@ class FakeNode {
     this.children = [];
     this.own = text;
   }
+  get nodeValue() {
+    return this.own;
+  }
+  set nodeValue(text: string) {
+    this.own = text;
+  }
   insertBefore(child: FakeNode, next: FakeNode | null) {
     child.parentNode?.removeChild(child);
     this.children.splice(next === null ? this.children.length : this.children.indexOf(next), 0, child);
