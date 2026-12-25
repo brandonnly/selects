@@ -1,6 +1,6 @@
 import { Elysia, t } from "elysia";
 import type { Captures } from "./capture";
-import type { Library } from "./library";
+import type { Library, Select } from "./library";
 import { PICK_RULE_LIMITS, type PickRules } from "./pick";
 import { runKey, SCHEDULE_LIMITS, type Scheduler, SLOT_ID } from "./scheduler";
 import type { Settings } from "./settings";
@@ -73,15 +73,18 @@ export function scheduleRoutes({ scheduler, library, captures, settings }: Sched
   });
 
   // The owner's view, as the Library shows it.
+  const poolView = () => captures.withEditsAll(library.poolSelects());
+  const versionOf = (pool: Select[]) => Bun.hash(JSON.stringify(pool)).toString(36);
   const queueView = () => {
     // Every queued select shown is in the pool, so reading the pool once gives both lists.
-    const pool = captures.withEditsAll(library.poolSelects());
+    const pool = poolView();
     const byId = new Map(pool.map((select) => [select.id, select]));
     const queued = scheduler.queue(byId);
     const inQueue = new Set(queued);
     return {
       queue: queued.flatMap((id) => byId.get(id) ?? []),
       pool: pool.filter((select) => !inQueue.has(select.id)),
+      version: versionOf(pool),
     };
   };
 
@@ -133,11 +136,13 @@ export function scheduleRoutes({ scheduler, library, captures, settings }: Sched
       .get("/api/queue", queueView)
       .put(
         "/api/queue",
-        ({ body }) => {
-          scheduler.setQueue(body.selectIds);
-          return queueView();
+        ({ body, query }) => {
+          const selectIds = scheduler.setQueue(body.selectIds);
+          // A page loaded before an update does not ask for IDs, and breaks on anything but the whole view.
+          return query.answer === "ids" ? { selectIds, version: versionOf(poolView()) } : queueView();
         },
         {
+          query: t.Object({ answer: t.Optional(t.Literal("ids")) }),
           body: t.Object(
             { selectIds: t.Array(t.String({ maxLength: 64 }), { maxItems: 10_000 }) },
             { additionalProperties: false },

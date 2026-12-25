@@ -286,6 +286,101 @@ describe("the queue", () => {
     expect((await request("/api/queue")).body.queue.map((select: Body) => select.id)).toEqual([a, c]);
   });
 
+  test("a change that asks for IDs is answered with those saved and the version a read gives", async () => {
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+
+    const ids = await send("PUT", "/api/queue?answer=ids", { selectIds: [b, "no-such-select", a, b] });
+    const read = await request("/api/queue");
+    const view = await send("PUT", "/api/queue", { selectIds: [b, a] });
+
+    expect(ids.status).toBe(200);
+    expect(ids.body).toEqual({ selectIds: [b, a], version: expect.stringMatching(/^[0-9a-z]+$/) });
+    expect(read.body.version).toBe(ids.body.version);
+    expect(view.body).toEqual(read.body);
+    expect(view.body.queue.map((select: Body) => select.id)).toEqual([b, a]);
+    expect((await send("PUT", "/api/queue?answer=ids", { selectIds: [] })).body.selectIds).toEqual([]);
+    expect((await send("PUT", "/api/queue?answer=all", { selectIds: [a] })).status).toBe(422);
+    expect((await request("/api/queue")).body.queue).toEqual([]);
+  });
+
+  test("its version stays through every change to the queue, and changes with any other news", async () => {
+    const a = await addSelect("portrait");
+    const b = await addSelect("landscape");
+    const version = async () => (await request("/api/queue")).body.version;
+    const first = await version();
+    for (const selectIds of [[a], [a, b], [b, a], [b], []]) {
+      expect((await send("PUT", "/api/queue?answer=ids", { selectIds })).body.version).toBe(first);
+      expect(await version()).toBe(first);
+    }
+    const seen = new Set([first]);
+    const news = async (happens: () => unknown) => {
+      await happens();
+      const next = await version();
+      expect(seen).not.toContain(next);
+      seen.add(next);
+      expect((await send("PUT", "/api/queue?answer=ids", { selectIds: [b] })).body.version).toBe(next);
+    };
+    const edit = (edits: Body) => send("PUT", `/api/selects/${a}/capture`, { edits, locationHidden: false });
+
+    await news(() => addSelect("square"));
+    await news(() => edit({ capturedAt: "2020-02-02T02:02:02" }));
+    await news(() => edit({ capturedAt: "2020-02-02T02:02:03" }));
+    await news(() => edit({ camera: null }));
+    await news(() => db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(b));
+    await news(() => send("DELETE", `/api/selects/${a}`));
+  });
+
+  describe("changed while a slot posts its head", () => {
+    async function duringPost() {
+      instagram.addAccount(TOKEN, { userId: "1784140001", username: "selects_test" });
+      await send("PUT", "/api/instagram/token", { token: TOKEN });
+      const a = await addSelect("portrait");
+      const b = await addSelect("landscape");
+      const c = await addSelect("square");
+      await send("PUT", "/api/schedule", { slots: [NOON], timeZone: "UTC", graceMinutes: 120 });
+      await send("PUT", "/api/queue", { selectIds: [a, b, c] });
+      return { a, b, c, before: (await request("/api/queue")).body.version };
+    }
+    const post = async () => {
+      clock.advance(Date.parse("2026-11-13T12:00:00Z") - clock.now());
+      await app.scheduler.tick();
+    };
+    const postState = async () => (await request("/api/posts")).body.posts[0].state;
+    const queued = async () => (await request("/api/queue")).body.queue.map((select: Body) => select.id);
+
+    test("the answer leaves it out with another version, and it posts once", async () => {
+      const { a, b, c, before } = await duringPost();
+      await post();
+
+      const { body } = await send("PUT", "/api/queue?answer=ids", { selectIds: [a, c, b] });
+
+      expect(await postState()).toBe("publishing");
+      expect(body.selectIds).toEqual([c, b]);
+      expect(body.version).not.toBe(before);
+      await app.publisher.settled();
+      expect(await postState()).toBe("published");
+      expect(await queued()).toEqual([c, b]);
+      expect(instagram.media).toHaveLength(1);
+      const after = await send("PUT", "/api/queue?answer=ids", { selectIds: [b, c] });
+      expect(after.body).toEqual({ selectIds: [b, c], version: body.version });
+    });
+
+    test("it is back at the head with the first version when its post fails", async () => {
+      const { a, b, c, before } = await duringPost();
+      instagram.fail("container", "invalid");
+      await post();
+
+      const { body } = await send("PUT", "/api/queue?answer=ids", { selectIds: [a, c, b] });
+
+      expect(await postState()).toBe("publishing");
+      expect(body.selectIds).toEqual([c, b]);
+      await app.publisher.settled();
+      expect(await queued()).toEqual([a, c, b]);
+      expect((await request("/api/queue")).body.version).toBe(before);
+    });
+  });
+
   test("shows selects as the Library does, the rest of the pool oldest first", async () => {
     const a = await addSelect("portrait");
     const b = await addSelect("landscape");
@@ -304,7 +399,11 @@ describe("the queue", () => {
     const library = (await request("/api/selects")).body;
     const shown = (id: string) => library.find((select: Body) => select.id === id);
     expect(shown(d)).toMatchObject({ camera: `Camera of ${d}`, lens: null });
-    expect(body).toEqual({ queue: [shown(d)], pool: [shown(a), shown(b), shown(c)] });
+    expect(body).toEqual({
+      queue: [shown(d)],
+      pool: [shown(a), shown(b), shown(c)],
+      version: expect.any(String),
+    });
   });
 
   test("leaves out selects that are posted, or in a post that is not settled", async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  backInPool,
   describeRun,
   minutes,
   move,
@@ -19,6 +20,19 @@ describe("move", () => {
   test("a place past either end is the end", () => {
     expect(move(["a", "b", "c"], 1, -4)).toEqual(["b", "a", "c"]);
     expect(move(["a", "b", "c"], 1, 9)).toEqual(["a", "c", "b"]);
+  });
+});
+
+describe("backInPool", () => {
+  const added = (id: string, minute: number) => ({ id, addedAt: `2026-11-01T00:0${minute}:00.000Z` });
+
+  test("puts a select where the server lists it: oldest first, after others added at that moment", () => {
+    const pool = [added("a", 1), added("b", 3), added("c", 3), added("d", 5)];
+    const ids = (minute: number) => backInPool(pool, added("x", minute)).map((select) => select.id);
+    expect(ids(0)).toEqual(["x", "a", "b", "c", "d"]);
+    expect(ids(3)).toEqual(["a", "b", "c", "x", "d"]);
+    expect(ids(6)).toEqual(["a", "b", "c", "d", "x"]);
+    expect(backInPool([], added("x", 1))).toEqual([added("x", 1)]);
   });
 });
 
