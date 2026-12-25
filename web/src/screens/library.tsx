@@ -8,6 +8,7 @@ import { SelectGrid } from "@/components/select-grid";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { dropWhenGone } from "@/lib/image";
 import { type Listed, withUpload } from "@/lib/library";
 import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
@@ -279,6 +280,7 @@ const SelectTile = memo(function SelectTile({
       className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <img
+        ref={dropWhenGone}
         src={`/api/selects/${select.id}/thumbnail`}
         alt={select.fileName}
         loading="lazy"
