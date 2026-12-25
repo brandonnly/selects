@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -913,6 +913,7 @@ describe("manifest writes", () => {
     const parts = setup({ wrapBucket: failingObjects(failing) });
     await connect(parts.account);
     const id = await addFile(large);
+    await parts.gallery.runDue();
     // Three failures put the manifest's next write fifteen minutes away.
     await postNow(parts, id);
     for (const wait of [1, 5]) {
@@ -934,6 +935,227 @@ describe("manifest writes", () => {
     const parts = setup();
     await parts.gallery.runDue();
     expect(fakeBucket.requests).toEqual([]);
+  });
+});
+
+describe("a withdrawal from the manifest", () => {
+  type Put = (write: "manifest" | "image", store: () => Promise<void>, landed: () => void) => Promise<void>;
+  let writes: string[];
+  let put: Put | undefined;
+
+  const start = () =>
+    setup({
+      wrapBucket: (bucket) => ({
+        ...bucket,
+        putObject: (key, body, headers, landedLate) => {
+          const write = key === "posts.json" ? "manifest" : "image";
+          writes.push(write);
+          const store = () => bucket.putObject(key, body, headers);
+          return put?.(write, store, () => void landedLate?.()) ?? store();
+        },
+      }),
+    });
+  const refuse = (refused: string): Put => {
+    return async (write, store) => {
+      if (write === refused) throw new BucketError("The bucket refused to store the object.");
+      await store();
+    };
+  };
+  const once = (at: string, act: () => unknown): Put => {
+    let done = false;
+    return async (write, store) => {
+      if (write === at && !done) {
+        done = true;
+        await act();
+      }
+      await store();
+    };
+  };
+  const hide = (parts: ReturnType<typeof setup>, id: string, locationHidden = true) =>
+    parts.gallery.withholding(id, () => parts.captures.save(id, { edits: {}, locationHidden }));
+
+  /** A post listed with its location, and others whose images wait to be written. */
+  async function waiting({ images, framed = true }: { images: FixtureName[]; framed?: boolean }) {
+    writes = [];
+    put = undefined;
+    const parts = start();
+    await connect(parts.account);
+    const id = await addFile(large);
+    const shown = await postNow(parts, id);
+    if (!framed) db.query("UPDATE gallery_posts SET frame_key = NULL").run();
+    await parts.gallery.runDue();
+    put = refuse("image");
+    const posts = [];
+    for (const name of images) {
+      clock.advance(1);
+      posts.push(await postNow(parts, await addSelect(name)));
+    }
+    put = undefined;
+    clock.advance(60 * 60 * 1000);
+    writes = [];
+    const location = () => manifest()?.posts.find((post) => post.id === shown.id)?.location;
+    expect(location()).not.toBeNull();
+    return { parts, id, posts, location };
+  }
+  const run = async (parts: ReturnType<typeof setup>) => {
+    writes = [];
+    await parts.gallery.runDue();
+    await parts.gallery.settled();
+    return writes;
+  };
+
+  for (const framed of [true, false]) {
+    test(`is stored before any waiting image, for a post ${framed ? "with" : "without"} a framed image`, async () => {
+      const { parts, id, location } = await waiting({ images: ["portrait", "square"], framed });
+
+      hide(parts, id);
+
+      expect(await run(parts)).toEqual(["manifest", "image", "image", "manifest"]);
+      expect(location()).toBeNull();
+    });
+  }
+
+  test("asked for during a run is stored before the next image, and a post removed then is not written", async () => {
+    const { parts, id, posts, location } = await waiting({ images: ["portrait", "square", "landscape"] });
+    const removed = posts[1]?.id ?? "";
+    put = once("image", () => {
+      hide(parts, id);
+      parts.gallery.remove(removed);
+    });
+
+    expect(await run(parts)).toEqual(["image", "manifest", "image", "manifest"]);
+
+    expect(location()).toBeNull();
+    expect(parts.gallery.view().posts.find((post) => post.postId === removed)?.state).toBe("removed");
+    const images = manifest()?.posts.map((post) => keyOf(post.images.clean.url)) ?? [];
+    expect(images).toHaveLength(3);
+    expect(objectKeys().filter((key) => key.startsWith("gallery/"))).toEqual(images.sort());
+  });
+
+  for (const during of ["manifest", "image"]) {
+    test(`asked for after a restart, during the first ${during} upload, is stored before the next image`, async () => {
+      const { id, location } = await waiting({ images: ["portrait", "square"], framed: false });
+      const parts = start();
+      const seen: unknown[] = [];
+      const hiding = once(during, () => hide(parts, id));
+      put = async (write, store, landed) => {
+        if (write === "image") seen.push(location());
+        await hiding(write, store, landed);
+      };
+
+      const order = await run(parts);
+
+      expect(order).toEqual(
+        during === "manifest"
+          ? ["manifest", "manifest", "image", "image", "manifest"]
+          : ["manifest", "image", "manifest", "image", "manifest"],
+      );
+      expect(seen.at(-1)).toBeNull();
+    });
+  }
+
+  for (const during of ["manifest", "image"]) {
+    test(`replaces an older manifest that lands late during the next ${during} upload before any other image`, async () => {
+      const { id, location } = await waiting({ images: ["portrait", "square"], framed: false });
+      const parts = start();
+      let land = async () => {};
+      put = async (_write, store, landed) => {
+        land = async () => {
+          await store();
+          landed();
+        };
+        throw new BucketError("The bucket did not answer in time to store the object.");
+      };
+      db.query("UPDATE gallery_posts SET next_attempt_at = ? WHERE state = 'writing'").run(clock.now() + 1);
+      await parts.gallery.runDue();
+      clock.advance(60 * 1000);
+
+      const seen: unknown[] = [];
+      const landing = once(during, () => {});
+      let landed = false;
+      put = async (write, store, late) => {
+        if (write === "image" && landed) seen.push(location());
+        await landing(write, store, late);
+        if (write === during && !landed) {
+          landed = true;
+          await land();
+          expect(location()).not.toBeNull();
+        }
+      };
+      hide(parts, id);
+
+      expect((await run(parts)).slice(0, 4)).toEqual(
+        during === "manifest"
+          ? ["manifest", "manifest", "image", "image"]
+          : ["manifest", "image", "manifest", "image"],
+      );
+      expect(seen[0]).toBeNull();
+      expect(location()).toBeNull();
+    });
+  }
+
+  for (const restarted of [false, true]) {
+    test(`that fails${restarted ? " after a restart, with nothing hidden," : ""} is tried once a run, and holds up no post stored since`, async () => {
+      const before = await waiting({ images: ["portrait", "square", "landscape"] });
+      const parts = restarted ? start() : before.parts;
+      const late = before.posts[2]?.id ?? "";
+      const due = clock.now() + 3 * 60 * 1000;
+      db.query("UPDATE gallery_posts SET next_attempt_at = ? WHERE post_id = ?").run(due, late);
+      put = refuse("manifest");
+      if (!restarted) hide(parts, before.id);
+
+      expect(await run(parts)).toEqual(["manifest", "image", "image"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual([]);
+      clock.advance(30 * 1000);
+      expect(await run(parts)).toEqual(["manifest"]);
+
+      // Five minutes to wait for that manifest, but not for one with another post in it.
+      put = undefined;
+      clock.advance(60 * 1000);
+      expect(await run(parts)).toEqual(["image", "manifest"]);
+      expect(manifest()?.posts.map((post) => post.id)).toContain(late);
+      expect(before.location() === null).toBe(!restarted);
+    });
+  }
+
+  for (const during of ["manifest", "image"]) {
+    test(`asked for during the ${during} upload is tried before the next image, though every write is refused`, async () => {
+      const { parts, id } = await waiting({ images: ["portrait", "square"] });
+      hide(parts, id);
+      const asking = once(during, () => {
+        hide(parts, id, false);
+        hide(parts, id);
+      });
+      put = async (...write) => {
+        await asking(write[0], async () => {}, write[2]);
+        clock.advance(5000);
+        throw new BucketError("The bucket refused to store the object.");
+      };
+
+      expect(await run(parts)).toEqual(
+        during === "manifest"
+          ? ["manifest", "manifest", "image", "image"]
+          : ["manifest", "image", "manifest", "image"],
+      );
+      // The run the request queued leaves the early retry to the timer.
+      clock.advance(30 * 1000);
+      expect((await run(parts))[0]).toBe("manifest");
+    });
+  }
+
+  test("not asked for costs the waiting images nothing: the manifest is built and stored once", async () => {
+    const { parts } = await waiting({ images: ["portrait", "square", "landscape"] });
+    const query = spyOn(db, "query");
+
+    expect(await run(parts)).toEqual(["image", "image", "image", "manifest"]);
+
+    expect(query.mock.calls.filter(([sql]) => sql.includes("p.withheld_caption"))).toHaveLength(1);
+    expect(manifest()?.posts).toHaveLength(4);
   });
 });
 
