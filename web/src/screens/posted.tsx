@@ -5,15 +5,13 @@ import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
 import { describeGallery, galleryPolling, postName } from "@/lib/gallery";
-import { pollWhileVisible } from "@/lib/polling";
-import { dateTime, describePost } from "@/lib/posts";
+import { pollWhileVisible, untilNextPoll } from "@/lib/polling";
+import { dateTime, describePost, nextChangeAt } from "@/lib/posts";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
-/** How often the list is checked again while a post is still being published. */
+/** How often the list is checked again while a post is being published or its retry is due. */
 const POLL_MS = 3000;
-/** And while one needs checking: Selects checks with Instagram every few minutes. */
-const UNCONFIRMED_POLL_MS = 60_000;
 
 type Loaded = { posts: Post[]; dryRuns: Post[]; gallery: GalleryView | undefined };
 
@@ -43,27 +41,26 @@ export function PostedScreen() {
     void load();
   }, [load]);
 
-  const pending =
-    loaded?.posts.some((post) => post.state === "publishing" || post.state === "retrying") ?? false;
   const unconfirmed = loaded?.posts.some((post) => post.state === "unconfirmed") ?? false;
   // Gallery writes and removals finish in the background, and are retried while they fail.
   const gallery = galleryPolling(
     loaded?.gallery?.posts ?? [],
     loaded?.gallery?.availability.available ?? true,
   );
-  const pollMs =
-    pending || gallery === "soon"
-      ? POLL_MS
-      : // A failed gallery request is asked again, so what is shown does not stay stale.
-        unconfirmed || gallery === "later" || galleryError
-        ? UNCONFIRMED_POLL_MS
-        : undefined;
+  // When something shown can next change: now, at the next attempt, or at no known time.
+  const dueAt =
+    gallery === "soon"
+      ? 0
+      : (nextChangeAt(loaded?.posts ?? []) ??
+        // Selects checks an unconfirmed post with Instagram every few minutes. A failed gallery
+        // request is asked again, so what is shown does not stay stale.
+        (unconfirmed || gallery === "later" || galleryError ? Number.POSITIVE_INFINITY : undefined));
   const galleryById = useMemo(
     () => new Map(loaded?.gallery?.posts.map((entry) => [entry.postId, entry])),
     [loaded?.gallery],
   );
   // Even with nothing to poll for, a return loads: a scheduled post may have gone out meanwhile.
-  useEffect(() => pollWhileVisible(load, pollMs), [pollMs, load]);
+  useEffect(() => pollWhileVisible(load, () => untilNextPoll(dueAt, POLL_MS)), [dueAt, load]);
 
   return (
     <Screen
