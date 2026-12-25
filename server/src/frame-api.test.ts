@@ -273,7 +273,9 @@ describe("a preview of unsaved settings", () => {
 
     copyFileSync(fixtures.portraitReexport, originalPath());
     age();
-    expect((await bytes(await frame(id, draft))).equals(before)).toBe(false);
+    const replaced = await frame(id, draft);
+    expect(replaced.status).toBe(200);
+    expect((await bytes(replaced)).equals(before)).toBe(false);
   });
 
   test("shows a transparent photo on the color of its own frame, from one decode", async () => {
