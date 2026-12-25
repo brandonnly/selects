@@ -1,17 +1,18 @@
 import { Ellipsis, GalleryHorizontalEnd, Images, Send } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import { FakeModeBanner } from "@/components/fake-mode-banner";
+import { lazyCode, PromptSuspense } from "@/components/prompt-suspense";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CaptionsScreen } from "./screens/captions";
 import { FrameScreen } from "./screens/frame";
 import { PostedScreen } from "./screens/posted";
 import { QueueScreen } from "./screens/queue";
 
-const LibraryScreen = lazy(() =>
+const LibraryScreen = lazyCode(() =>
   import("./screens/library").then((module) => ({ default: module.LibraryScreen })),
 );
-const SettingsScreen = lazy(() =>
+const SettingsScreen = lazyCode(() =>
   import("./screens/settings").then((module) => ({ default: module.SettingsScreen })),
 );
 const daily = [
@@ -56,7 +57,7 @@ export function App() {
         </div>
       </header>
       <main className="page">
-        <Suspense
+        <PromptSuspense
           fallback={
             <p role="status" className="text-sm text-muted-foreground">
               Loading…
@@ -69,7 +70,7 @@ export function App() {
             ))}
             <Route path="*" element={<Navigate to="/queue" replace />} />
           </Routes>
-        </Suspense>
+        </PromptSuspense>
       </main>
       <nav aria-label="Screens" className="dock md:hidden">
         {daily.map(({ path, label, icon: Icon }) => (
