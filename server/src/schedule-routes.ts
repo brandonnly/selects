@@ -74,18 +74,14 @@ export function scheduleRoutes({ scheduler, library, captures, settings }: Sched
 
   // The owner's view, as the Library shows it.
   const queueView = () => {
-    const queued = scheduler.queue();
+    // Every queued select shown is in the pool, so reading the pool once gives both lists.
+    const pool = captures.withEditsAll(library.poolSelects());
+    const byId = new Map(pool.map((select) => [select.id, select]));
+    const queued = scheduler.queue(byId);
     const inQueue = new Set(queued);
-    const show = (id: string) => {
-      const select = library.get(id);
-      return select === undefined ? [] : [captures.withEdits(select)];
-    };
     return {
-      queue: queued.flatMap(show),
-      pool: library
-        .pool()
-        .filter((id) => !inQueue.has(id))
-        .flatMap(show),
+      queue: queued.flatMap((id) => byId.get(id) ?? []),
+      pool: pool.filter((select) => !inQueue.has(select.id)),
     };
   };
 
