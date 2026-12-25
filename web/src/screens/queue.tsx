@@ -80,8 +80,8 @@ export function QueueScreen() {
       }
       failed = error !== null;
     } catch {}
-    // A failure of a read that a later one has overtaken says nothing about now.
-    if (!failed || read > shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
+    // How a read went says nothing about now once a later one has been shown.
+    if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
   }, []);
   const retry = () => {
     void loadSchedule();
