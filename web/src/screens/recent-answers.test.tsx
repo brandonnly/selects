@@ -14,7 +14,8 @@ Object.defineProperty(globalThis, "window", {
   },
 });
 const network = spyOn(globalThis, "fetch");
-const { api } = await import("@/api");
+// A copy of its own: another test file may have loaded the shared one under its own window.
+const { api }: typeof import("@/api") = await import(`${import.meta.dir}/../api.ts?recent-answers`);
 const { LibraryScreen } = await import("./library");
 const { PostedScreen } = await import("./posted");
 const { uploadFile } = await import("@/lib/upload");
