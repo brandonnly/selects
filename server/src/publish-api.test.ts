@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import sharp from "sharp";
 import { createApp } from "./app";
 import { createFakeClock, type FakeClock } from "./clock";
 import { BucketSettings, loadConfig } from "./config";
@@ -459,6 +460,76 @@ describe("post now", () => {
     const frame = await app.fetch(new Request(`http://selects.test/api/posts/${body.post.id}/frame`));
     expect(frame.headers.get("content-type")).toBe("image/jpeg");
     expect((await request("/api/pool")).body).toEqual([id]);
+  });
+});
+
+describe("the frame of a dry run", () => {
+  const picture = async (path: string) => {
+    const response = await app.fetch(new Request(`http://selects.test${path}`));
+    return { response, bytes: Buffer.from(await response.arrayBuffer()) };
+  };
+
+  async function dryRun(selectId: string) {
+    await send("PUT", "/api/publishing", { dryRun: true });
+    const { body } = await postNow(selectId);
+    const path = `/api/posts/${body.post.id}/frame`;
+    return { path, file: join(dataDir, "dry-runs", `${body.post.id}.jpg`) };
+  }
+
+  test("comes at the width asked for, and whole without one", async () => {
+    const { path, file } = await dryRun(await addSelect("portrait"));
+
+    const small = await picture(`${path}?width=480`);
+    const whole = await picture(path);
+
+    expect(await sharp(small.bytes).metadata()).toMatchObject({ format: "jpeg", width: 480, height: 600 });
+    expect(small.bytes.length).toBeLessThan(whole.bytes.length / 4);
+    expect(whole.bytes.equals(readFileSync(file))).toBe(true);
+    for (const { response } of [small, whole]) {
+      expect(response.headers.get("content-type")).toBe("image/jpeg");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    }
+    expect(readdirSync(join(dataDir, "dry-runs"))).toEqual([basename(file)]);
+    for (const width of ["0", "1441", "wide"]) {
+      expect((await picture(`${path}?width=${width}`)).response.status).toBe(422);
+    }
+  });
+
+  test("is made small from the frame rendered then, not from a new render", async () => {
+    const id = await addSelect("portrait");
+    const { path, file } = await dryRun(id);
+    const stored = { width: 1440, height: 1800, channels: 3 as const, background: "#c02040" };
+    writeFileSync(file, await sharp({ create: stored }).jpeg().toBuffer());
+    const hidden = await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
+    expect(hidden.status).toBe(200);
+    expect((await request(`/api/selects/${id}`, { method: "DELETE" })).status).toBe(204);
+
+    const { bytes } = await picture(`${path}?width=480`);
+
+    const { channels } = await sharp(bytes).stats();
+    for (const [index, value] of [0xc0, 0x20, 0x40].entries()) {
+      expect(Math.abs((channels[index]?.mean ?? 0) - value)).toBeLessThan(4);
+    }
+  });
+
+  test("is sent as stored when it cannot be made small", async () => {
+    const { path, file } = await dryRun(await addSelect("portrait"));
+    writeFileSync(file, "not a picture");
+
+    const { response, bytes } = await picture(`${path}?width=480`);
+
+    expect(response.status).toBe(200);
+    expect(bytes.toString()).toBe("not a picture");
+  });
+
+  test("is not found once its dry run is gone, at any width", async () => {
+    const { path, file } = await dryRun(await addSelect("portrait"));
+    rmSync(file);
+
+    for (const query of ["", "?width=480"]) {
+      expect((await picture(path + query)).response.status).toBe(404);
+      expect((await picture(`/api/posts/missing/frame${query}`)).response.status).toBe(404);
+    }
   });
 });
 
