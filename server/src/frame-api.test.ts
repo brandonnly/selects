@@ -275,8 +275,8 @@ describe("If-None-Match", () => {
 });
 
 describe("a frame seen before", () => {
-  const view = (id: string, query = "", etag?: string) =>
-    request(`/api/selects/${id}/frame?width=240${query}`, {
+  const view = (id: string, etag?: string, query = "width=240") =>
+    request(`/api/selects/${id}/frame?${query}`, {
       headers: etag === undefined ? {} : { "if-none-match": etag },
     });
   const bytes = async (response: Response) => Buffer.from(await response.arrayBuffer());
@@ -316,7 +316,7 @@ describe("a frame seen before", () => {
     utimesSync(originalPath(), time, time);
 
     for (const sent of [etag, `W/${etag}`, `"other", ${etag.slice(0, -1)}-gzip"`, "*"]) {
-      const response = await view(id, "", sent);
+      const response = await view(id, sent);
 
       expect(response.status).toBe(304);
       expect(response.headers.get("etag")).toBe(etag);
@@ -332,12 +332,12 @@ describe("a frame seen before", () => {
     const shown = await rendered(first);
 
     await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
-    const second = await view(id, "", shown);
+    const second = await view(id, shown);
     const hidden = await rendered(second);
 
     expect(hidden).not.toBe(shown);
     expect((await bytes(second)).equals(await bytes(first))).toBe(false);
-    expect((await view(id, "", hidden)).status).toBe(304);
+    expect((await view(id, hidden)).status).toBe(304);
   });
 
   test("is rendered again without a location a new privacy zone withholds", async () => {
@@ -347,7 +347,7 @@ describe("a frame seen before", () => {
 
     const zone = await send("POST", "/api/zones", { selectId: id, radiusMetres: 500 });
     expect(zone.status).toBe(201);
-    const second = await view(id, "", shown);
+    const second = await view(id, shown);
 
     expect(await rendered(second)).not.toBe(shown);
     expect((await bytes(second)).equals(await bytes(first))).toBe(false);
@@ -361,40 +361,40 @@ describe("a frame seen before", () => {
     const edits = { coordinates: { latitude: 11, longitude: -41 } };
     await send("PUT", `/api/selects/${id}/capture`, { edits, locationHidden: true });
 
-    expect((await view(id, "", etag)).status).toBe(304);
+    expect((await view(id, etag)).status).toBe(304);
   });
 
-  test("has a new tag for each thing that changes the image", async () => {
+  test.each([
+    "width=300",
+    "width=240&border=10",
+    "width=240&color=dark",
+    "width=240&typeface=inter",
+    "width=240&fields=camera",
+    "width=240&coordinateFormat=decimal",
+  ])("has another tag when previewed with %p", async (query) => {
     const id = await addSelect("portrait");
-    const tags = [await rendered(await view(id))];
-    const changed = async (query = "") => {
-      tags.push(await rendered(await view(id, query, tags.join(", "))));
-    };
+    const etag = await rendered(await view(id));
 
-    for (const query of [
-      "&border=10",
-      "&color=dark",
-      "&typeface=inter",
-      "&fields=camera",
-      "&coordinateFormat=decimal",
-    ]) {
-      await changed(query);
-    }
-    const full = await request(`/api/selects/${id}/frame`, { headers: { "if-none-match": tags.join(", ") } });
-    tags.push(await rendered(full));
-    await send("PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: false });
-    await changed();
-    await putSettings(custom);
-    await changed();
+    expect(await rendered(await view(id, etag, query))).not.toBe(etag);
+  });
+
+  test.each<[string, (id: string) => unknown]>([
+    [
+      "an edit",
+      (id) => send("PUT", `/api/selects/${id}/capture`, { edits: { iso: 800 }, locationHidden: false }),
+    ],
+    ["other saved settings", () => putSettings(custom)],
+    ["another font under the same name", () => addFont("space-mono/SpaceMono-Regular.ttf")],
+    ["the font's removal", () => rmSync(fontPath())],
+    ["another original", () => copyFileSync(fixtures.portraitReexport, originalPath())],
+  ])("is rendered again after %s", async (_, change) => {
+    const id = await addSelect("portrait");
     addFont("inter/Inter-Regular.ttf");
-    await changed();
-    // Another font under the same name.
-    addFont("space-mono/SpaceMono-Regular.ttf");
-    await changed();
-    copyFileSync(fixtures.portraitReexport, originalPath());
-    await changed();
+    const etag = await rendered(await view(id));
 
-    expect(new Set(tags).size).toBe(tags.length);
+    await change(id);
+
+    expect(await rendered(await view(id, etag))).not.toBe(etag);
   });
 
   test("is still a 404 once its original or the select is gone", async () => {
@@ -402,31 +402,29 @@ describe("a frame seen before", () => {
     const etag = await rendered(await view(id));
     rmSync(originalPath());
 
-    for (const sent of [etag, "*"]) expect((await view(id, "", sent)).status).toBe(404);
+    for (const sent of [etag, "*"]) expect((await view(id, sent)).status).toBe(404);
     expect((await request(`/api/selects/${id}`, { method: "DELETE" })).status).toBe(204);
-    for (const sent of [etag, "*"]) expect((await view(id, "", sent)).status).toBe(404);
+    for (const sent of [etag, "*"]) expect((await view(id, sent)).status).toBe(404);
   });
 
-  test("has no tag when the original or the font changed while it rendered", async () => {
+  test.each<[string, () => void]>([
+    ["the original changed", () => utimesSync(originalPath(), new Date(0), new Date(0))],
+    ["the font changed", () => addFont("space-mono/SpaceMono-Regular.ttf")],
+    ["the font was removed", () => rmSync(fontPath())],
+  ])("has no tag when %s while it rendered", async (_, change) => {
     const id = await addSelect("portrait");
     addFont("inter/Inter-Regular.ttf");
 
-    for (const change of [
-      () => utimesSync(originalPath(), new Date(0), new Date(0)),
-      () => addFont("space-mono/SpaceMono-Regular.ttf"),
-      () => rmSync(fontPath()),
-    ]) {
-      const pending = view(id);
-      // The render has started by the next turn of the event loop, and takes many more.
-      await new Promise((resolve) => setImmediate(resolve));
-      change();
-      const response = await pending;
+    const pending = view(id);
+    // The render has started by the next turn of the event loop, and takes many more.
+    await new Promise((resolve) => setImmediate(resolve));
+    change();
+    const response = await pending;
 
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toBe("private, no-cache");
-      expect(response.headers.get("etag")).toBeNull();
-      await rendered(await view(id));
-    }
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
+    expect(response.headers.get("etag")).toBeNull();
+    await rendered(await view(id));
   });
 
   test("is not answered without the password", async () => {
@@ -439,7 +437,7 @@ describe("a frame seen before", () => {
     });
 
     for (const sent of [etag, "*"]) {
-      const response = await view(id, "", sent);
+      const response = await view(id, sent);
 
       expect(response.status).toBe(401);
       expect(response.headers.get("etag")).toBeNull();
