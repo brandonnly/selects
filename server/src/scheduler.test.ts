@@ -12,7 +12,7 @@ import { openDatabase } from "./db";
 import { createFakeBucket, FAKE_BUCKET_KEYS, type FakeBucket } from "./fake-bucket";
 import { createFakeInstagram, type FakeInstagram } from "./fake-instagram";
 import { type FixtureName, generateFixtures } from "./fixtures";
-import { createFrameRenderer } from "./frame";
+import { createFrameOnceRenderer } from "./frame-once";
 import { createInstagramApi, type InstagramApi, InstagramError } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
 import { createLibrary, type Library } from "./library";
@@ -81,7 +81,7 @@ async function setup(options: Setup = {}) {
     dataDir,
     library,
     captures,
-    renderer: createFrameRenderer({ dataDir }),
+    renderer: createFrameOnceRenderer({ dataDir }),
     settings,
     captionStore,
     account,
