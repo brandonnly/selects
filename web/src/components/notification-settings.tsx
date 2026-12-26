@@ -321,7 +321,7 @@ function NtfyChannel({
           <dt className="text-muted-foreground">Server</dt>
           <dd className="break-all">{channel.server}</dd>
           <dt className="text-muted-foreground">Topic</dt>
-          <dd data-testid="ntfy-topic">{channel.topic}</dd>
+          <dd>{channel.topic}</dd>
           <dt className="text-muted-foreground">Access token</dt>
           <dd>{channel.token ? "Set" : "None"}</dd>
         </dl>
@@ -447,11 +447,7 @@ function WebhookChannel({
         The Selects server, not your browser, sends each notice to this URL as a JSON POST with its{" "}
         <code>event</code>, <code>title</code> and <code>message</code>. Redirects are not followed.
       </p>
-      {channel !== null && !editing && (
-        <p className="break-all" data-testid="webhook-url">
-          {channel.url}
-        </p>
-      )}
+      {channel !== null && !editing && <p className="break-all">{channel.url}</p>}
       {channel === null && !editing && <p className="text-muted-foreground">Not set.</p>}
       {editing ? (
         <form onSubmit={submit} className="flex flex-col gap-2">

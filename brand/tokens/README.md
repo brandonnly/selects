@@ -3,12 +3,6 @@
 `selects.css` is the token set for shadcn/ui on Tailwind v4. It is the only place colors and
 radius are defined.
 
-```css
-@import "tailwindcss";
-@import "shadcn/tailwind.css";
-@import "../../brand/tokens/selects.css";
-```
-
 ## Rules
 
 - **The chrome is neutral.** Paper, ink and kraft carry the whole interface, so the photographs

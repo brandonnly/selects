@@ -16,13 +16,11 @@ export type FakeAccount = { userId: string; username: string };
 
 export type FakeMedia = {
   id: string;
-  containerId: string;
   userId: string;
   caption: string;
   altText: string | null;
   /** The image as the fake fetched it from the URL it was given. */
   image: Uint8Array;
-  imageUrl: string;
   permalink: string;
   timestamp: string;
 };
@@ -35,7 +33,6 @@ type Container = {
   caption: string;
   altText: string | null;
   image: Uint8Array;
-  imageUrl: string;
   status: ContainerStatus;
   pollsLeft: number;
 };
@@ -180,7 +177,6 @@ export function createFakeInstagram({
           caption,
           altText: typeof body.alt_text === "string" ? body.alt_text : null,
           image,
-          imageUrl,
           status: "IN_PROGRESS",
           pollsLeft: processingPolls,
         });
@@ -218,12 +214,10 @@ export function createFakeInstagram({
         const id = newId();
         media.push({
           id,
-          containerId: container.id,
           userId: account.userId,
           caption: container.caption,
           altText: container.altText,
           image: container.image,
-          imageUrl: container.imageUrl,
           permalink: `https://fake-instagram.invalid/p/${id.slice(-11)}/`,
           timestamp: new Date(clock.now()).toISOString(),
         });
@@ -325,11 +319,6 @@ export function createFakeInstagram({
     /** How many status polls answer IN_PROGRESS before a new container finishes. */
     setProcessingPolls(polls: number) {
       processingPolls = polls;
-    },
-    /** Makes the next container report this status instead of finishing. */
-    setContainerStatus(id: string, status: ContainerStatus) {
-      const found = containers.get(id);
-      if (found !== undefined) found.status = status;
     },
     containers: () => [...containers.values()],
     media,

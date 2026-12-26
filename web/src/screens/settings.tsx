@@ -86,9 +86,9 @@ export function SettingsScreen() {
             ) : (
               <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Version</dt>
-                <dd data-testid="version">{about.state === "ready" ? about.version : "…"}</dd>
+                <dd>{about.state === "ready" ? about.version : "…"}</dd>
                 <dt className="text-muted-foreground">Database</dt>
-                <dd data-testid="database">{about.state === "ready" ? about.database : "…"}</dd>
+                <dd>{about.state === "ready" ? about.database : "…"}</dd>
               </dl>
             )}
           </section>
