@@ -32,6 +32,8 @@ const SHAPES: readonly RegExp[] = [
   new RegExp(String.raw`(?:\d\s*${DEGREES}\s*\d{1,2}(?:[.,]\d{1,12})?\s*min(?:ute)?s?\b[^]{0,30}?){2}`),
   // 10.5° N, 10°N, 00"N
   new RegExp(String.raw`\d\s*(?:${DEGREES}|['"]{1,2})\s*${COMPASS}`),
+  // 10.5°, 40.25°; not 10.5°C, 12.5°C
+  /\d[.,]\d{1,12}\s?°(?!\s?[CF]\b)[\s,;/|]{0,4}(?:and\s)?[+-]?\d{1,3}[.,]\d{1,12}\s?°(?!\s?[CF]\b)/,
   // 10.5000 N, N 10.5000
   new RegExp(String.raw`(?<!\d)${PRECISE}\s*${COMPASS}`),
   new RegExp(String.raw`\b[NSEW]\s?${PRECISE}`),
@@ -93,10 +95,10 @@ export function givesCoordinates(text: string, places: readonly Point[] | "unkno
 function hasPair(text: string): boolean {
   for (const match of text.matchAll(PAIR)) {
     const [, first = "", sign, second = ""] = match;
-    if (THOUSANDS.test(first) || THOUSANDS.test(second)) continue;
     const [small = 0, large = 0] = [toNumber(first), toNumber(second)].sort((a, b) => a - b);
     if (small > 90 || large > 180) continue;
     const signed = sign !== undefined || SIGNED.test(text.slice(Math.max(0, match.index - 2), match.index));
+    if (!signed && (THOUSANDS.test(first) || THOUSANDS.test(second))) continue;
     const [fewer = 0, more = 0] = [decimals(first), decimals(second)].sort((a, b) => a - b);
     if ((signed && large >= 10) || fewer >= 3 || more >= 4) return true;
   }

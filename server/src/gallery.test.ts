@@ -1054,6 +1054,11 @@ describe("what an entry says", () => {
     expect(entry?.altText).toBe("A pier at low tide.");
     expect(entry?.images.framed).not.toBeNull();
 
+    // Written with full-width digits.
+    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("２０°３０′００″S １２０°４５′００″W", post.id);
+    await parts.gallery.runDue();
+    expect(manifest()?.posts[0]?.caption).toBe("");
+
     // Whole degrees count only against where the photo was taken.
     db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20, 120", post.id);
     parts.captures.save(id, {
