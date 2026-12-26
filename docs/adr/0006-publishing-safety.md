@@ -75,8 +75,9 @@ post cannot be taken back from Selects, so each of these leans towards sending n
 - A fresh install posts nothing until `INSTAGRAM_API=live` is set.
 - Some ways of giving a place in text written by hand are not recognised, and leaving them out is up
   to the owner: words (its name, or a coordinate spelled out), a shortened map link, and UTM, MGRS or
-  geohash references. For a select with no coordinates left to compare with, neither are two numbers
-  of one or two decimals with no sign, label or mark.
+  geohash references. For a select with no coordinates left to compare with, neither are whole
+  degrees with no label or compass letter, nor two unsigned numbers, unless both have three decimals
+  or one has four.
 - Editing coordinates to another place publishes that place, unless the location is hidden or either
   place is in a privacy zone. Text that still gives the first place is then sent as written.
 - Text with numbers written like coordinates can be refused though it gives no place.
