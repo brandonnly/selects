@@ -124,6 +124,8 @@ posted or whose post fails for good, and how a restart is kept from posting a sl
 
 ## Consequences
 
+- A slot moved later on the day it already posted, or recorded a dry run, does not come round
+  again that day.
 - A slot found more than a minute late while Selects runs (a tick held up, the machine asleep)
   is late: it posts only within the grace period, and only the latest. It is recorded as found
   late when this process's last tick was recent, and as missed after a longer gap or a restart.

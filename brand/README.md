@@ -28,7 +28,8 @@ How they become UI colors: [tokens/README.md](tokens/README.md).
 | The tile elsewhere | `logo/selects-icon.svg` |
 | Link previews | `social/og.png` |
 
-`site.webmanifest` assumes the app is served from the domain root.
+The web build serves `favicon/` as its public root. `site.webmanifest` assumes the app is served
+from the domain root.
 
 ## Changing an asset
 

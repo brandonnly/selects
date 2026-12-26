@@ -75,6 +75,8 @@ so a coordinate or file name in it is published for good.
   only stops further readers seeing the location.
 - A post confirmed published after its frame was deleted (an unconfirmed post) is listed with no
   framed image.
+- Withholding a location after the fact empties a hand-written caption in the manifest, even
+  where it held no coordinates.
 - Run without a public base URL after having had one, the manifest already public is still
   rewritten, under the base it was last written with, so locations hidden and posts removed
   since leave it; new posts are not added until a public base URL is set again.

@@ -41,3 +41,5 @@ behaves around a missing field.
 - Templates stay plain text that reads like the caption it makes.
 - A literal `{word}` cannot be printed, and a line that mixes a field with unrelated words
   loses those words when the field is missing. Brackets are the way to keep them apart.
+- The publisher must measure each built caption, since a select's own capture data can carry
+  more than the estimate assumes.
