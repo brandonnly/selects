@@ -1054,6 +1054,16 @@ describe("what an entry says", () => {
     expect(entry?.altText).toBe("A pier at low tide.");
     expect(entry?.images.framed).not.toBeNull();
 
+    // Whole degrees count only against where the photo was taken.
+    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20, 120", post.id);
+    parts.captures.save(id, {
+      edits: { coordinates: { latitude: -20, longitude: -120 } },
+      locationHidden: true,
+    });
+    await parts.gallery.runDue();
+    expect(manifest()?.posts[0]?.caption).toBe("");
+    parts.captures.save(id, { edits: {}, locationHidden: true });
+
     // Numbers known only from where the photo was taken stay out once it is deleted.
     db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20.5, -120.7", post.id);
     await parts.gallery.runDue();

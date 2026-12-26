@@ -82,7 +82,7 @@ function hasPair(text: string): boolean {
     if (small > 90 || large > 180) continue;
     // A sign touches its number and nothing before it, unlike the dash of a range.
     const lead = text.slice(Math.max(0, match.index - 2), match.index);
-    const signed = sign !== undefined || /(?:^|\D)-$/.test(lead);
+    const signed = sign !== undefined || /(?:^|\D)[+-]$/.test(lead);
     if ((signed && large >= 10) || (decimals(first) >= 3 && decimals(second) >= 3)) return true;
   }
   return false;

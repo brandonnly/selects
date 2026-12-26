@@ -398,8 +398,8 @@ export function createGallery(options: GalleryOptions) {
    * its select is gone nothing says where that was, or that it may be shown.
    */
   function sentText(postId: string, text: string, withheldText: string | null): string {
-    // Most text is the template's, or has nothing to look up a place for.
-    if (text === withheldText || !givesCoordinates(text, "unknown")) return text;
+    // The template's text never gives them: only text written by hand needs the select looked up.
+    if (text === withheldText || !/\d/.test(text)) return text;
     const selectId = selectOf(postId);
     const places = selectId === undefined ? "unknown" : captures.privatePlaces(selectId);
     return places !== undefined && givesCoordinates(text, places) ? (withheldText ?? "") : text;

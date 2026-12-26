@@ -41,7 +41,7 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   owner to say "It was posted" (with an optional link) or "It was not posted", which returns the
   select to the pool. A container Instagram shows unpublished ten minutes after the request
   also returns it.
-- **Privacy is checked four times per attempt.** The frame and caption are built from
+- **Privacy is checked four times for each upload.** The frame and caption are built from
   `published(id)`, and the published capture data is taken again before the upload, after it and
   before the publish call. A change builds both again; a container made under the old rules is never
   published, and its frame is deleted from the bucket.
@@ -73,11 +73,12 @@ post cannot be taken back from Selects, so each of these leans towards sending n
 ## Consequences
 
 - A fresh install posts nothing until `INSTAGRAM_API=live` is set.
-- Not recognised in text written by hand, and its owner's to leave out: a place in words (its name,
-  or a coordinate spelled out), a shortened map link, UTM, MGRS or geohash references, and, when
-  Selects does not know where the photo was taken, two plain numbers of one or two decimals.
-- A select whose coordinates were edited to another place is published there. Text that still gives
-  the first place is sent as written.
+- Some ways of giving a place in text written by hand are not recognised, and leaving them out is up
+  to the owner: words (its name, or a coordinate spelled out), a shortened map link, and UTM, MGRS or
+  geohash references. For a select with no coordinates left to compare with, neither are two numbers
+  of one or two decimals with no sign, label or mark.
+- Editing coordinates to another place publishes that place, unless the location is hidden or either
+  place is in a privacy zone. Text that still gives the first place is then sent as written.
 - Text with numbers written like coordinates can be refused though it gives no place.
 - A post marked `unconfirmed` waits for Instagram or the owner. Selects never guesses.
 - If Instagram publishes a container more than ten minutes after it was asked to, after the
