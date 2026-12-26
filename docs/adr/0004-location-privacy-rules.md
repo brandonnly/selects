@@ -25,7 +25,8 @@ towards withholding.
 - **A select with no coordinates after edits has none to publish.** Coordinates added by an
   edit are published like any others.
 - **A re-export added anyway has its location hidden** unless every photo it looks like, deleted
-  ones included, is known to have its location shown; its owner can show it again.
+  ones included, is known to have its location shown. A held file that was replaced and looks like
+  no photo any more is hidden too. Its owner can show it again.
 - **A zone's radius is typed in metres as digits only**, so "1,000" is refused and never read
   as one metre. Typing a zone's coordinates never zooms the map to them.
 - **Maps load OpenStreetMap tiles from the browser** ([ADR 0002](0002-stack.md)), so
