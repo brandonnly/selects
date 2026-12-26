@@ -47,3 +47,21 @@ describe("migration 6", () => {
     db.close();
   });
 });
+
+describe("migration 10", () => {
+  test("keeps every fingerprint, not knowing whether a deleted select's location was hidden", () => {
+    const before = openDatabase(dir, migrations.slice(0, 9));
+    before.run(
+      `INSERT INTO fingerprints (sha256, phash, captured_at, file_name, select_id, added_at)
+       VALUES ('h1', 'p1', '2024-05-01T10:20:30', 'a.jpg', NULL, '2026-11-13T09:00:00Z')`,
+    );
+    before.close();
+
+    const db = openDatabase(dir, migrations);
+
+    expect(db.query("SELECT sha256, file_name, location_hidden FROM fingerprints").all()).toEqual([
+      { sha256: "h1", file_name: "a.jpg", location_hidden: null },
+    ]);
+    db.close();
+  });
+});

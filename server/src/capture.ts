@@ -219,16 +219,6 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
       return latitude === null || longitude === null ? null : { latitude, longitude };
     },
 
-    /**
-     * Gives a select added as a re-export the privacy of the select it was matched to: a
-     * location hidden on the first stays hidden on the second.
-     */
-    inherit(fromId: string, toId: string): void {
-      if (isHidden(fromId)) {
-        db.query("INSERT OR IGNORE INTO hidden_locations (select_id) VALUES (?)").run(toId);
-      }
-    },
-
     /** The select as its owner sees it in the Library: edits applied, coordinates kept. */
     withEdits(select: Select): Select {
       return withEditsApplied(select, editsOf(select.id));
