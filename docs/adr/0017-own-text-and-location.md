@@ -20,8 +20,8 @@ numbers in them.
   the post before anything is uploaded. Post now, a dry run and the caption editor say why, slots
   pass the select over and the Queue screen lists it.
 - **Its owner confirms it by saving it again**, changed or not, with the reason on screen. A save
-  from an editor that still showed the location as published confirms nothing. Selects never changes
-  the text: its owner would not see it happen.
+  from an editor that still showed the location as published confirms nothing. Selects never takes
+  anything out of the text itself: its owner would not see it happen.
 - **Coordinates as Selects prints them are refused even then.** While the location is not published,
   text with the file's or the edited coordinates exactly as a frame or caption prints them, in
   degrees, minutes and seconds or in decimals, is not saved or posted.

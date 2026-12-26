@@ -83,7 +83,9 @@ export function SelectCaption({
         setLoadError(error !== null);
       })
       .catch(() => {
-        if (live) setLoadError(true);
+        if (!live) return;
+        if (mine === turn.current) setLoadError(true);
+        else setReload((n) => n + 1);
       });
     return () => {
       live = false;

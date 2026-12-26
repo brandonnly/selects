@@ -619,7 +619,8 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
           Library
         </Link>{" "}
         or a hold ends. They keep their place.
-        {view.attention.some((item) => item.heldUntil !== null) && " Post now still posts one on hold."}
+        {view.attention.some((item) => item.heldUntil !== null) &&
+          " Post now still works for one that is only on hold."}
       </p>
       <ul className="flex flex-col gap-2 text-sm">
         {view.attention.map((item) => (
