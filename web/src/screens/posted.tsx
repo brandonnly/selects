@@ -255,7 +255,7 @@ function GalleryState({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs">
           <span className="text-muted-foreground">Gallery: </span>
-          <span data-testid="gallery-state">{label}</span>
+          <span>{label}</span>
         </span>
         {removable && !confirming && (
           <Button

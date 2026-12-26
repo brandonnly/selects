@@ -149,7 +149,7 @@ export function SelectDetails({
                         Delete
                       </Button>
                     </DialogTrigger>
-                    <DialogContent showCloseButton={false}>
+                    <DialogContent>
                       <DialogTitle className="section-title">Delete this select?</DialogTitle>
                       <DialogDescription>
                         Deletes the original and its thumbnail. The same file can't be added again.

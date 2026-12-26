@@ -136,7 +136,6 @@ export function LibraryScreen() {
           multiple
           accept={ACCEPTED_FILES}
           className="hidden"
-          data-testid="upload-input"
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = "";

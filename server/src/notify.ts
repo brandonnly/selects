@@ -12,7 +12,6 @@ export const CHANNEL_IDS: readonly ChannelId[] = ["ntfy", "webhook"];
 export type Notice = { event: NotifyEvent | "test"; title: string; message: string };
 
 export type NotifyEvent = "posted" | "failed" | "token" | "pool";
-export const NOTIFY_EVENTS: readonly NotifyEvent[] = ["posted", "failed", "token", "pool"];
 
 /** Which events notify, and the pool size below which the pool is running low. */
 export type EventSettings = { events: Record<NotifyEvent, boolean>; poolThreshold: number };

@@ -72,11 +72,11 @@ export function GallerySettings() {
                 screen.
               </p>
               <p className="break-all text-xs text-muted-foreground">
-                Manifest: <span data-testid="manifest-url">{gallery.availability.manifestUrl}</span>
+                Manifest: {gallery.availability.manifestUrl}
               </p>
             </>
           ) : (
-            <p id="gallery-unavailable" data-testid="gallery-unavailable">
+            <p id="gallery-unavailable">
               Unavailable: {gallery.availability.reason}
               {gallery.enabled &&
                 " It stays on as saved, and writes nothing until then. Turn it off to keep it off."}

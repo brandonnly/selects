@@ -139,7 +139,7 @@ function InstagramAccount({
       {account !== null && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
           <dt className="text-muted-foreground">Account</dt>
-          <dd data-testid="instagram-account">@{account.username}</dd>
+          <dd>@{account.username}</dd>
           <dt className="text-muted-foreground">Token</dt>
           <dd>
             {account.status === "invalid" ? (
@@ -213,7 +213,7 @@ function InstagramAccount({
                 Disconnect…
               </Button>
             </DialogTrigger>
-            <DialogContent showCloseButton={false}>
+            <DialogContent>
               <DialogTitle className="section-title">Disconnect Instagram?</DialogTitle>
               <DialogDescription>
                 Removes the token from Selects. Nothing posts until you connect an account again.

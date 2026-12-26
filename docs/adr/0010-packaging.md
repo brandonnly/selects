@@ -50,8 +50,6 @@ behind the optional password, and how the arm64 image is built and checked.
   test stays published under its version.
 - Bun installs Elysia's optional peer dependencies, TypeScript and type packages the server never
   runs. The Dockerfile removes them by name, so if an upgrade renames one, the image only grows.
-- A host folder mounted at `/data` must be writable by the container's user; a named volume
-  needs nothing.
 - Installing on iOS uses `apple-touch-icon.png`; the manifest's dark theme color is not
   expressible in the manifest, so the browser's theme color follows the device through two
   `theme-color` meta tags instead.

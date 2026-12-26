@@ -124,10 +124,6 @@ posted or whose post fails for good, and how a restart is kept from posting a sl
 
 ## Consequences
 
-- A slot moved later on the day it already posted, or recorded a dry run, does not come round
-  again that day.
-- After a stop longer than the grace period, the schedule resumes at the next slot without
-  catching up.
 - A slot found more than a minute late while Selects runs (a tick held up, the machine asleep)
   is late: it posts only within the grace period, and only the latest. It is recorded as found
   late when this process's last tick was recent, and as missed after a longer gap or a restart.
@@ -139,9 +135,3 @@ posted or whose post fails for good, and how a restart is kept from posting a sl
 - An edit to a slot's days or spread after its time has passed, while it waits on its spread,
   leaves that day's post as drawn, as long as that day is still one of its days. Moving its
   time to one already past, or taking that day off its days, drops that day.
-- With thousands of selects, a plan stays quick: at most 50 checks, and one pass of the pick
-  rules per step. A select fixed after it was listed as needing attention may wait a few plans
-  before it is checked again and picked.
-- A caption that grows past a limit after its select was queued holds that select back, not the
-  queue behind it.
-- A day with a 25-hour or 23-hour length still posts each slot once.

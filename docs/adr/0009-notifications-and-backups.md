@@ -62,10 +62,5 @@ a copy holds the Instagram token, so each choice leans towards sending and keepi
 
 ## Consequences
 
-- Nobody learns of a fake-mode post through a notification, and a channel can only be proven
-  against its real server with `INSTAGRAM_API=live`.
-- A notice tells the owner to open Selects; it never shows which photo.
-- A channel that fails all three tries (about 12 seconds of waits between them) misses that notice.
 - A restored copy brings back the state of that night: a select posted since is back in the pool.
   The README says to pause posting and check before the next slot.
-- Notification settings and backups add no environment variable.
