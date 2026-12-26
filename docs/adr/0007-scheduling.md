@@ -3,7 +3,7 @@
 ## Status
 
 Accepted, November 13, 2026. [ADR 0011](0011-tick-time-writes.md) replaces how often a tick stores
-its time.
+its time. [ADR 0016](0016-tick-when-due.md) adds a check at the moment a slot is due.
 
 ## Context
 
