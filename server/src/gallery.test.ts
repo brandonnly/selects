@@ -1035,6 +1035,26 @@ describe("what an entry says", () => {
     expect(entry?.altText).toBe("Photograph with Fixture Optics FX-3");
   });
 
+  test("lists text with coordinates as empty for a photo an older version posted while its location was hidden", async () => {
+    const parts = setup();
+    await connect(parts.account);
+    const id = await addFile(large);
+    parts.captures.save(id, { edits: {}, locationHidden: true });
+    parts.captionStore.setOverride(id, { caption: "Low tide.", altText: "A pier at low tide." });
+    const post = await postNow(parts, id);
+    expect(manifest()?.posts[0]?.caption).toBe("Low tide.");
+
+    // As the older version posted it.
+    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20°30'00\"S 120°45'00\"W", post.id);
+    await parts.gallery.runDue();
+
+    const [entry] = manifest()?.posts ?? [];
+    expect(entry?.caption).toBe("");
+    // Text without coordinates stays, and so does the frame, which never printed them.
+    expect(entry?.altText).toBe("A pier at low tide.");
+    expect(entry?.images.framed).not.toBeNull();
+  });
+
   test("lists hand-written alt text as empty once its post's location is withheld", async () => {
     const parts = setup();
     await connect(parts.account);

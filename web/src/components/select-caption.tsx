@@ -35,7 +35,7 @@ export function SelectCaption({
   const [state, setState] = useState<
     { state: "idle" | "saving" | "saved" } | { state: "failed"; problems: string[] }
   >({ state: "idle" });
-  const [check, setCheck] = useState<LimitCheck | undefined>();
+  const [check, setCheck] = useState<(LimitCheck & { locationProblems: string[] }) | undefined>();
   /** A save is on its way: the next waits for it, so two never cross. */
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -73,17 +73,19 @@ export function SelectCaption({
   useEffect(() => {
     if (loaded === undefined) return;
     const turn = ++checkTurn.current;
+    // Measured as it would be saved.
+    const own = normal(settled);
     api.captions.check
       .post({
-        // Measured as it would be saved.
-        caption: normal(settled).caption ?? loaded.fromTemplate.caption,
-        altText: normal(settled).altText ?? loaded.fromTemplate.altText,
+        caption: own.caption ?? loaded.fromTemplate.caption,
+        altText: own.altText ?? loaded.fromTemplate.altText,
+        own: { selectId, ...own },
       })
       .then(({ data }) => {
         if (turn === checkTurn.current && data) setCheck(data);
       })
       .catch(() => {});
-  }, [settled, loaded]);
+  }, [settled, loaded, selectId]);
 
   if (loadError) return <p className="text-sm text-destructive">Couldn't load the caption.</p>;
   if (loaded === undefined) return null;
@@ -93,10 +95,11 @@ export function SelectCaption({
   const { limits } = loaded;
   const blocked =
     check !== undefined &&
-    ((draft.caption !== null &&
-      (check.captionCharacters > limits.characters ||
-        check.hashtags > limits.hashtags ||
-        check.mentions > limits.mentions)) ||
+    (check.locationProblems.length > 0 ||
+      (draft.caption !== null &&
+        (check.captionCharacters > limits.characters ||
+          check.hashtags > limits.hashtags ||
+          check.mentions > limits.mentions)) ||
       (draft.altText !== null && check.altTextCharacters > limits.altTextCharacters));
 
   latestDraft.current = draft;

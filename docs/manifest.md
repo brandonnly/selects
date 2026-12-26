@@ -112,6 +112,10 @@ and alt text become the ones Selects built, when it was posted, from the same te
 hashtags without the coordinates. A caption or alt text written by hand for the select cannot be
 cleaned of coordinates safely, so it is listed as an empty string.
 
+A post whose location was already hidden is not sent while its hand-written caption or alt text
+seems to give coordinates. Older versions sent it: for those posts, that text is listed as an
+empty string too.
+
 The rewrite happens on the next run of the gallery's timer, every 30 seconds, while the bucket
 accepts writes. It does not happen while Selects is stopped, or while it runs in the other mode
 (fake or live) from the one the post was made in. Copies a reader or cache took before then are

@@ -7,10 +7,12 @@ import {
   type CaptionTemplates,
   checkCaption,
   checkTemplates,
+  locationProblems,
   TOKENS,
 } from "./captions";
 import type { PublishedCapture } from "./capture";
 import type { FrameSettings } from "./frame";
+import type { Point } from "./zones";
 
 const notFound = { error: "Not found" } as const;
 
@@ -52,10 +54,22 @@ export type CaptionRoutesOptions = {
    * location is hidden; undefined when there is no such select.
    */
   capture: (selectId: string) => PublishedCapture | undefined;
+  /** As `captures.privatePlaces` gives them. */
+  privatePlaces: (selectId: string) => Point[] | undefined;
 };
 
 /** The Captions screen's templates and hashtag sets, their preview, and each select's own caption. */
-export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoutesOptions) {
+export function captionRoutes({ store, coordinateFormat, capture, privatePlaces }: CaptionRoutesOptions) {
+  /** How text measures, and what is written for the select that its private location stops. */
+  const checkFor = (
+    text: { caption: string; altText: string },
+    own?: CaptionOverride & { selectId: string },
+  ) => {
+    const location = own === undefined ? [] : locationProblems(own, privatePlaces(own.selectId));
+    const check = checkCaption(text);
+    return { ...check, problems: [...location, ...check.problems], locationProblems: location };
+  };
+
   const captionFor = (selectId: string, data: PublishedCapture) => {
     const own = store.override(selectId);
     const fromTemplate = buildCaption({
@@ -71,7 +85,13 @@ export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoute
       override: own,
       hashtagSet: fromTemplate.hashtagSet ?? undefined,
     });
-    return { own, caption, fromTemplate, limits: CAPTION_LIMITS, check: checkCaption(caption) };
+    return {
+      own,
+      caption,
+      fromTemplate,
+      limits: CAPTION_LIMITS,
+      check: checkFor(caption, { selectId, ...own }),
+    };
   };
 
   return new Elysia()
@@ -121,9 +141,16 @@ export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoute
         ),
       },
     )
-    .post("/api/captions/check", ({ body }) => checkCaption(body), {
+    .post("/api/captions/check", ({ body: { own, ...text } }) => checkFor(text, own), {
       body: t.Object(
-        { caption: t.String({ maxLength: MAX_TEXT }), altText: t.String({ maxLength: MAX_TEXT }) },
+        {
+          caption: t.String({ maxLength: MAX_TEXT }),
+          altText: t.String({ maxLength: MAX_TEXT }),
+          /** What of it is written for a select, and not from the template. */
+          own: t.Optional(
+            t.Object({ selectId: t.String(), ...overrideSchema.properties }, { additionalProperties: false }),
+          ),
+        },
         { additionalProperties: false },
       ),
     })
@@ -140,7 +167,10 @@ export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoute
         const own: CaptionOverride = { caption: written(body.caption), altText: written(body.altText) };
         // Only what this request writes is measured: text from the template is not the writer's
         // to fix here, and must not stop an own text being saved or cleared.
-        const check = checkCaption({ caption: own.caption ?? "", altText: own.altText ?? "" });
+        const check = checkFor(
+          { caption: own.caption ?? "", altText: own.altText ?? "" },
+          { selectId: params.id, ...own },
+        );
         if (check.problems.length > 0) return status(422, { problems: check.problems });
         store.setOverride(params.id, own);
         return captionFor(params.id, data);

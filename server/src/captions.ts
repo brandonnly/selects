@@ -1,5 +1,7 @@
 import type { PublishedCapture } from "./capture";
+import { givesCoordinates } from "./coordinates-in-text";
 import { FRAME_FIELDS, type FrameField, type FrameSettings, fieldValues } from "./frame";
+import type { Point } from "./zones";
 
 /** A named list of hashtags. One set is chosen at random for each post. */
 export type HashtagSet = { name: string; tags: string[] };
@@ -90,6 +92,24 @@ type Counts = Omit<LimitCheck, "warnings" | "problems">;
 /** Measures one caption and alt text against Instagram's limits. */
 export function checkCaption({ caption, altText }: { caption: string; altText: string }): LimitCheck {
   return judge(count(caption, altText), "is");
+}
+
+/**
+ * Why text written for a select can't be posted while its location is private: it seems to give
+ * coordinates. It is refused, never changed, so its owner takes them out. `places` is what
+ * `captures.privatePlaces` gives; undefined lets any text through.
+ */
+export function locationProblems(own: CaptionOverride, places: readonly Point[] | undefined): string[] {
+  if (places === undefined) return [];
+  return [
+    { what: "caption", text: own.caption },
+    { what: "alt text", text: own.altText },
+  ]
+    .filter(({ text }) => text !== null && givesCoordinates(text, places))
+    .map(
+      ({ what }) =>
+        `The ${what} written for this photo seems to give coordinates, but its location is kept private. Take them out, or use the template.`,
+    );
 }
 
 /**

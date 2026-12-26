@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { type Bucket, BucketError } from "./bucket";
 import type { CaptionStore } from "./caption-store";
-import { buildCaption, checkCaption, type LimitCheck } from "./captions";
+import { buildCaption, checkCaption, type LimitCheck, locationProblems } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
@@ -237,6 +237,7 @@ type Content = {
   withheldCaption: string;
   withheldAltText: string;
   hashtagSet: string | null;
+  /** Its limits, and coordinates written by hand while its location is private: neither is sent. */
   check: LimitCheck;
 };
 
@@ -389,6 +390,7 @@ export function createPublisher(options: PublisherOptions) {
       ...input,
       override: undefined,
     });
+    const check = checkCaption(caption);
     return {
       sources,
       fingerprint: JSON.stringify(sources.map((source) => source.capture)),
@@ -397,7 +399,10 @@ export function createPublisher(options: PublisherOptions) {
       withheldCaption: (override?.caption ?? null) === null ? withheld.caption : "",
       withheldAltText: (override?.altText ?? null) === null ? withheld.altText : "",
       hashtagSet: caption.hashtagSet,
-      check: checkCaption(caption),
+      check: {
+        ...check,
+        problems: [...locationProblems(override, captures.privatePlaces(firstId)), ...check.problems],
+      },
     };
   }
 
@@ -702,6 +707,7 @@ export function createPublisher(options: PublisherOptions) {
         // Unchanged: publishing the same container again is safe, as Instagram publishes it once.
         if (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === post.capture &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         ) {
@@ -744,6 +750,7 @@ export function createPublisher(options: PublisherOptions) {
         const now = build(selectIds, post.hashtag_set);
         return (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === content.fingerprint &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         );

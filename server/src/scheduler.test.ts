@@ -1245,6 +1245,21 @@ describe("publishing", () => {
       expect(attention?.problems.join(" ")).toContain("2,200");
     });
 
+    test("is passed over when its own caption gives coordinates and its location is then hidden", async () => {
+      const { scheduler, publisher, captionStore, captures } = await setup();
+      const hidden = await addSelect("portrait");
+      const good = await addSelect("landscape");
+      captionStore.setOverride(hidden, { caption: "10°30'00\"N 40°15'00\"W", altText: null });
+      scheduler.setQueue([hidden, good]);
+      scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
+      expect(scheduler.upcoming()[0]?.selectId).toBe(hidden);
+      captures.save(hidden, { edits: {}, locationHidden: true });
+      await runUntil(scheduler, publisher, "2026-11-13T12:30:00Z");
+      expect(postedSelects(publisher)).toEqual([good]);
+      expect(scheduler.queue()).toEqual([hidden]);
+      expect(scheduler.attention()[0]?.problems.join(" ")).toContain("location is kept private");
+    });
+
     test("is passed over in the pool for the next candidate", async () => {
       const { scheduler, publisher, captionStore } = await setup();
       const bad = await addSelect("portrait");

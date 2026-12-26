@@ -5,6 +5,7 @@ import { type Bucket, BucketError, type ObjectHeaders } from "./bucket";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
+import { givesCoordinates } from "./coordinates-in-text";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "./frame";
 import { errorKind, type Library } from "./library";
 import type { Settings } from "./settings";
@@ -391,17 +392,31 @@ export function createGallery(options: GalleryOptions) {
     );
   }
 
+  /**
+   * Text for the manifest from a post sent with no coordinates. An older version sent text
+   * written by hand as it was, so what gives coordinates kept private is listed as withheld. One
+   * whose select is gone is private too: nothing says it may be shown.
+   */
+  function sentText(postId: string, text: string, withheldText: string | null): string {
+    const selectId = selectOf(postId);
+    const places = selectId === undefined ? [] : captures.privatePlaces(selectId);
+    return places !== undefined && givesCoordinates(text, places) ? (withheldText ?? "") : text;
+  }
+
   function entry(base: string, row: Listed, currentZones: ReturnType<Zones["list"]>): ManifestEntry {
     const sent = snapshotOf(row.capture);
     const hidden = withheld(sent, row.post_id, currentZones);
     const latitude = sent?.latitude ?? null;
     const longitude = sent?.longitude ?? null;
+    const located = latitude !== null && longitude !== null;
+    const listed = (text: string, withheldText: string | null) =>
+      hidden ? (withheldText ?? "") : located ? text : sentText(row.post_id, text, withheldText);
     return {
       id: row.post_id,
       postedAt: new Date(row.published_at ?? row.created_at).toISOString(),
       permalink: row.permalink,
-      caption: hidden ? (row.withheld_caption ?? "") : row.caption,
-      altText: hidden ? (row.withheld_alt_text ?? "") : row.alt_text,
+      caption: listed(row.caption, row.withheld_caption),
+      altText: listed(row.alt_text, row.withheld_alt_text),
       images: {
         clean: {
           url: `${base}${row.image_key ?? ""}`,
@@ -422,10 +437,7 @@ export function createGallery(options: GalleryOptions) {
         iso: sent?.iso ?? null,
         takenAt: sent?.capturedAt ?? null,
       },
-      location:
-        !hidden && latitude !== null && longitude !== null
-          ? { latitude: round(latitude), longitude: round(longitude) }
-          : null,
+      location: !hidden && located ? { latitude: round(latitude), longitude: round(longitude) } : null,
     };
   }
 
