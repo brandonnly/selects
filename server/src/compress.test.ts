@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "./app";
 import { acceptsGzip, createCompress } from "./compress";
@@ -122,6 +123,51 @@ describe("compressing a response", () => {
       expect(response).toBe(original);
       expect(response.bodyUsed).toBe(false);
     }
+  });
+});
+
+describe("while photos fill the worker pool", () => {
+  function holdPool() {
+    const dir = mkdtempSync(join(tmpdir(), "selects-pool-"));
+    const pipe = join(dir, "pipe");
+    expect(Bun.spawnSync(["mkfifo", pipe]).exitCode).toBe(0);
+    const workers = Number(process.env.UV_THREADPOOL_SIZE ?? 0) + availableParallelism() + 2;
+    const reads = Array.from({ length: workers }, () => readFile(pipe));
+    return async () => {
+      const writer = openSync(pipe, "r+");
+      // Reads that had no worker yet find an ordinary empty file.
+      rmSync(pipe);
+      writeFileSync(pipe, "");
+      closeSync(writer);
+      await Promise.all(reads);
+      rmSync(dir, { recursive: true, force: true });
+    };
+  }
+
+  test("a list is answered at once, and only a very large one waits for a worker", async () => {
+    const compress = createCompress();
+    const list = "a select ".repeat(25_000);
+    const hugeList = "a select ".repeat(50_000);
+    const answered: string[] = [];
+    const ask = async (name: string, body: string) => {
+      const response = await compress(request(), json(body));
+      answered.push(name);
+      return gunzip(response);
+    };
+    const release = holdPool();
+    let huge: Promise<string>;
+    let small: Promise<string>;
+    try {
+      huge = ask("huge", hugeList);
+      small = ask("list", list);
+      await Promise.race([small, Bun.sleep(2000)]);
+
+      expect(answered).toEqual(["list"]);
+    } finally {
+      await release();
+    }
+    expect(await small).toBe(list);
+    expect(await huge).toBe(hugeList);
   });
 });
 
