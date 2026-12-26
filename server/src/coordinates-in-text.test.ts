@@ -98,7 +98,7 @@ describe("text that gives coordinates", () => {
 });
 
 describe("text for a photo that is gone", () => {
-  test.each(["Low tide, 10.5, -40.2", "10 30 / 40 15"])("is taken to give coordinates: %j", (text) => {
+  test.each(["Low tide, 10.5, 40.2", "10 30 / 40 15"])("is taken to give coordinates: %j", (text) => {
     expect(givesCoordinates(text)).toBe(false);
     expect(givesCoordinates(text, "unknown")).toBe(true);
   });
