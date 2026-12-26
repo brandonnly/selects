@@ -66,10 +66,12 @@ export type IngestOptions = {
   source: Source;
   alreadyPosted?: boolean;
   /**
-   * Adds a likely re-export instead of refusing it, with its location hidden when the first
-   * photo's is or was. Byte-identical files are always refused.
+   * Adds a likely re-export instead of refusing it, with its location hidden unless every photo
+   * it looks like is known to be shown. Byte-identical files are always refused.
    */
   allowReexport?: boolean;
+  /** The select it was matched to when it was held. A location hidden on that one is hidden too. */
+  matchedSelectId?: string | null;
 };
 
 type Match = { fileName: string; selectId: string | null };
@@ -190,21 +192,26 @@ export function createLibrary({
   }
 
   /**
-   * The photo this looks like a re-export of, with whether its location is hidden, or was when it
-   * was deleted. Hidden when not known.
+   * The photos this looks like a re-export of, oldest first, each with whether its location is
+   * hidden, or was when it was deleted. Hidden when not known.
    */
-  function findReexport(photo: Photo): (Match & { locationHidden: boolean }) | undefined {
-    if (photo.capturedAt === null) return undefined;
-    const candidates = db
+  function lookalikes(photo: Photo): (Match & { locationHidden: boolean })[] {
+    if (photo.capturedAt === null) return [];
+    return db
       .query<{ phash: string; file_name: string; select_id: string | null; hidden: 0 | 1 | null }, [string]>(
         `SELECT phash, file_name, select_id, CASE WHEN select_id IS NULL THEN location_hidden
            ELSE EXISTS (SELECT 1 FROM hidden_locations WHERE hidden_locations.select_id = fingerprints.select_id)
          END AS hidden FROM fingerprints WHERE captured_at = ? ORDER BY added_at`,
       )
-      .all(photo.capturedAt);
-    const found = candidates.find((c) => hashDistance(c.phash, photo.phash) <= REEXPORT_DISTANCE);
-    if (found === undefined) return undefined;
-    return { fileName: found.file_name, selectId: found.select_id, locationHidden: found.hidden !== 0 };
+      .all(photo.capturedAt)
+      .filter((c) => hashDistance(c.phash, photo.phash) <= REEXPORT_DISTANCE)
+      .map((c) => ({ fileName: c.file_name, selectId: c.select_id, locationHidden: c.hidden !== 0 }));
+  }
+
+  function hidesReexport(photo: Photo, matchedSelectId: string | null): boolean {
+    const alike = lookalikes(photo);
+    if (alike.length === 0 || alike.some((match) => match.locationHidden)) return true;
+    return db.query("SELECT 1 FROM hidden_locations WHERE select_id = ?").get(matchedSelectId) !== null;
   }
 
   /**
@@ -227,7 +234,7 @@ export function createLibrary({
       return { status: "duplicate", match: duplicate, markedPosted };
     }
     if (!options.allowReexport) {
-      const reexport = findReexport(photo);
+      const reexport = lookalikes(photo)[0];
       if (reexport !== undefined) return { status: "reexport", match: reexport };
     }
 
@@ -244,7 +251,8 @@ export function createLibrary({
         throw new Error("The file changed while it was being read");
       }
       db.transaction(() => {
-        const hidden = options.allowReexport === true && findReexport(photo)?.locationHidden !== false;
+        const hidden =
+          options.allowReexport === true && hidesReexport(photo, options.matchedSelectId ?? null);
         db.query(
           `INSERT INTO selects (id, file_name, source, format, bytes, width, height, camera, lens,
              focal_length, exposure_time, f_number, iso, latitude, longitude, captured_at,
@@ -523,6 +531,7 @@ export function createLibrary({
         source: found.source,
         alreadyPosted: found.already_posted === 1,
         allowReexport: true,
+        matchedSelectId: found.matched_select_id,
       });
       if (result.status === "added") db.query("DELETE FROM rejections WHERE id = ?").run(id);
       if (result.status === "duplicate") {
