@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -136,8 +136,8 @@ describe("while photos fill the worker pool", () => {
     return async () => {
       const writer = openSync(pipe, "r+");
       // Reads that had no worker yet find an ordinary empty file.
-      rmSync(pipe);
-      writeFileSync(pipe, "");
+      writeFileSync(join(dir, "empty"), "");
+      renameSync(join(dir, "empty"), pipe);
       closeSync(writer);
       await Promise.all(reads);
       rmSync(dir, { recursive: true, force: true });
