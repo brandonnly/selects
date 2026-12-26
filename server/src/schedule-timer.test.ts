@@ -138,7 +138,11 @@ describe("a slot that comes due between two intervals", () => {
     const scheduler = setup([daily("12:00")]);
     setNow(NOON - 47_000);
     start(scheduler);
-    await pass(2 * DAY + MINUTE, 1000);
+    await pass(5 * MINUTE, 1000);
+    for (let day = 0; day < 2; day++) {
+      await pass(DAY - 10 * MINUTE, 5 * MINUTE);
+      await pass(10 * MINUTE, 1000);
+    }
     expect(times()).toEqual([
       "2026-11-13T12:00:00.000Z",
       "2026-11-14T12:00:00.000Z",
