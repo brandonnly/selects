@@ -82,9 +82,12 @@ export function SelectCaption({
         own: { selectId, ...own },
       })
       .then(({ data }) => {
-        if (turn === checkTurn.current && data) setCheck(data);
+        if (turn === checkTurn.current) setCheck(data ?? undefined);
       })
-      .catch(() => {});
+      // An answer about earlier text must not keep Save off: saving checks again.
+      .catch(() => {
+        if (turn === checkTurn.current) setCheck(undefined);
+      });
   }, [settled, loaded, selectId]);
 
   if (loadError) return <p className="text-sm text-destructive">Couldn't load the caption.</p>;

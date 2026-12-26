@@ -9,7 +9,7 @@ describe("text that gives coordinates", () => {
   const templates: CaptionTemplates = { caption: "{coordinates}", altText: "", hashtagSets: [] };
   const corners = [0, 0.0001, 7.123456, 59.99999, 90].flatMap((latitude) =>
     [0, 0.5, 9.99999, 120.75, 180].flatMap((longitude) =>
-      [1, -1].map((sign) => ({ latitude: latitude * sign, longitude: longitude * -sign })),
+      [1, -1].flatMap((ns) => [1, -1].map((ew) => ({ latitude: latitude * ns, longitude: longitude * ew }))),
     ),
   );
   for (const coordinateFormat of ["dms", "decimal"] as const) {
@@ -49,6 +49,7 @@ describe("text that gives coordinates", () => {
     "Latitude: 10",
     "10.50, -40.25",
     "-10.50 40.25",
+    "10.5,-40.2",
     "10.50\n-40.25",
     "10,5074; -40,1278",
     "-122.419416, 37.774929",
@@ -79,6 +80,12 @@ describe("text that gives coordinates", () => {
     expect(givesCoordinates(text, [place])).toBe(true);
     expect(givesCoordinates(text)).toBe(false);
     expect(givesCoordinates(text, [{ latitude: 51, longitude: 7 }])).toBe(false);
+  });
+
+  test("is found in whole degrees when the photo was taken on them", () => {
+    expect(givesCoordinates("20, 120", [{ latitude: 20, longitude: -120 }])).toBe(true);
+    expect(givesCoordinates("20 frames of 120 film", [{ latitude: 20.5, longitude: -120.5 }])).toBe(false);
+    expect(givesCoordinates("20 frames of 120 film", "unknown")).toBe(false);
   });
 
   test("is looked for in the longest text without holding the server up", () => {
@@ -121,7 +128,7 @@ describe("text without coordinates", () => {
     "25°C and windy, 77° F by noon",
     "Route 66 West, 200 E Main St",
     "Prints from $12.50. 1,000 made, 2,000 sold",
-    "A 1.85:1 crop",
+    "A 1.85:1 crop, bracketed at -1.5, +1.5 EV",
     "One of 3, taken 10 minutes apart",
     "#35mm #film @someone",
   ])("is let through: %j", (text) => {

@@ -74,7 +74,8 @@ post cannot be taken back from Selects, so each of these leans towards sending n
 
 - A fresh install posts nothing until `INSTAGRAM_API=live` is set.
 - Not recognised in text written by hand, and its owner's to leave out: a place in words (its name,
-  or a coordinate spelled out), a shortened map link, and UTM, MGRS or geohash references.
+  or a coordinate spelled out), a shortened map link, UTM, MGRS or geohash references, and, when
+  Selects does not know where the photo was taken, two plain numbers of one or two decimals.
 - A select whose coordinates were edited to another place is published there. Text that still gives
   the first place is sent as written.
 - Text with numbers written like coordinates can be refused though it gives no place.

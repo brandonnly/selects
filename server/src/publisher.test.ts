@@ -971,16 +971,18 @@ describe("location privacy while publishing", () => {
     test("is not published by a container an older version made for a hidden photo", async () => {
       const parts = setup();
       await connect(parts.account);
-      const id = await addSelect("portrait");
-      parts.captures.save(id, { edits: {}, locationHidden: true });
-      parts.captionStore.setOverride(id, { caption: "Low tide.", altText: null });
+      const id = await copied(parts);
       // Asked to publish and refused, so the container is finished and may be asked again.
       instagram.fail("publish", "transient");
       const post = await postNow(parts.publisher, id);
       expect(post.state).toBe("retrying");
-      // As an older version could leave it: built with the coordinates in the text, unconfirmed.
-      parts.captionStore.setOverride(id, { caption: "Low tide. 10.5000, -40.2500", altText: null });
-      db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+      expect(instagram.containers()[0]?.caption).toContain("10°30'00\"N");
+      // As the older version would leave it: made with the location already hidden.
+      parts.captures.save(id, { edits: {}, locationHidden: true });
+      db.query("UPDATE posts SET confirmed = NULL, capture = ? WHERE id = ?").run(
+        JSON.stringify([parts.captures.published(id)]),
+        post.id,
+      );
 
       await after(parts.publisher, 2 * MINUTE);
       await after(parts.publisher, 11 * MINUTE);

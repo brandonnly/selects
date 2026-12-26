@@ -44,7 +44,7 @@ const SHAPES: readonly RegExp[] = [
 
 /** Two decimal numbers side by side, or as a map link has them: 10.50, -40.25 or 3d10.5000!4d-40.2500. */
 const PAIR =
-  /(?<![\d.,])(\d{1,3}[.,]\d{2,20})(?!\d)(?:[^\p{L}\d]{0,8}?|!4d)((?<!\d)[+-])?(\d{1,3}[.,]\d{2,20})(?!\d)/gu;
+  /(?<![\d.,])(\d{1,3}[.,]\d{1,20})(?!\d)(?:[^\p{L}\d]{1,8}?|!4d)((?<!\d)[+-])?(\d{1,3}[.,]\d{1,20})(?!\d)/gu;
 
 /** A comma before exactly three digits groups thousands: 1,000. */
 const THOUSANDS = /^\d+,\d{3}$/;
@@ -61,7 +61,10 @@ export function givesCoordinates(text: string, places: readonly Point[] | "unkno
   if (SHAPES.some((shape) => shape.test(plain)) || hasPair(plain)) return true;
   if (places.length === 0) return false;
   const values = valuesIn(plain);
-  if (places === "unknown") return apart(values, values);
+  if (places === "unknown") {
+    const exact = values.filter((value) => !value.whole);
+    return apart(exact, exact);
+  }
   return places.some((place) =>
     apart(
       values.filter((value) => matches(value, place.latitude)),
@@ -70,7 +73,7 @@ export function givesCoordinates(text: string, places: readonly Point[] | "unkno
   );
 }
 
-/** A pair with three decimals each, or two and a sign: prices, times and sizes have neither. */
+/** A pair with three decimals each, or a sign and ten degrees or more: prices, times, sizes and exposure steps have neither. */
 function hasPair(text: string): boolean {
   for (const match of text.matchAll(PAIR)) {
     const [, first = "", sign, second = ""] = match;
@@ -78,8 +81,9 @@ function hasPair(text: string): boolean {
     const [small = 0, large = 0] = [toNumber(first), toNumber(second)].sort((a, b) => a - b);
     if (small > 90 || large > 180) continue;
     // A sign touches its number and nothing before it, unlike the dash of a range.
-    const signed = sign !== undefined || /(?<![\d\s])-$|(?:^|\s)-$/.test(text.slice(0, match.index));
-    if (signed || (decimals(first) >= 3 && decimals(second) >= 3)) return true;
+    const lead = text.slice(Math.max(0, match.index - 2), match.index);
+    const signed = sign !== undefined || /(?:^|\D)-$/.test(lead);
+    if ((signed && large >= 10) || (decimals(first) >= 3 && decimals(second) >= 3)) return true;
   }
   return false;
 }
@@ -108,9 +112,9 @@ function tidy(text: string): string {
 }
 
 /** An angle that numbers in a text could mean, how exactly they give it, and where they are. */
-type Value = { degrees: number; within: number; start: number; end: number };
+type Value = { degrees: number; within: number; start: number; end: number; whole?: true };
 
-/** Each decimal number but an aperture, and each two whole ones read as degrees and minutes. */
+/** Each number but an aperture, and each two whole ones read as degrees and minutes too. */
 function valuesIn(text: string): Value[] {
   const numbers = [...text.matchAll(/(?<![\d.]|\bf\/|\bF)\d{1,3}(?:[.,]\d{1,20})?(?!\d)/g)].map(
     ({ 0: written, index }) => ({ written, start: index, end: index + written.length }),
@@ -120,12 +124,14 @@ function valuesIn(text: string): Value[] {
     const places = decimals(number.written);
     // Rounded or cut short, or a pin dropped within about a kilometre.
     if (places > 0) return [{ ...number, degrees, within: places === 1 ? 0.1 : 0.01 }];
+    const whole = { ...number, degrees, within: 0.01, whole: true } as const;
     const minutes = numbers[i + 1];
     if (minutes === undefined || !/^[\s°'":,;/|_-]{0,4}$/.test(text.slice(number.end, minutes.start))) {
-      return [];
+      return [whole];
     }
-    if (toNumber(minutes.written) >= 60) return [];
+    if (toNumber(minutes.written) >= 60) return [whole];
     return [
+      whole,
       {
         start: number.start,
         end: minutes.end,
