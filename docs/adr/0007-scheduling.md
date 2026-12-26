@@ -137,3 +137,5 @@ posted or whose post fails for good, and how a restart is kept from posting a sl
 - An edit to a slot's days or spread after its time has passed, while it waits on its spread,
   leaves that day's post as drawn, as long as that day is still one of its days. Moving its
   time to one already past, or taking that day off its days, drops that day.
+- A select fixed after it was listed as needing attention may wait a few plans before it is checked
+  again and picked.

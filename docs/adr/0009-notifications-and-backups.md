@@ -62,5 +62,8 @@ a copy holds the Instagram token, so each choice leans towards sending and keepi
 
 ## Consequences
 
+- A notice that needs follow-up points the owner back to Selects, naming the screen when one has the
+  details; it never shows which photo. That a select was posted needs none.
+- A channel that fails all three tries (about 12 seconds of waits between them) misses that notice.
 - A restored copy brings back the state of that night: a select posted since is back in the pool.
   The README says to pause posting and check before the next slot.
