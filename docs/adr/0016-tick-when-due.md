@@ -26,8 +26,9 @@ seconds after its time, about 15 on average.
 
 ## Consequences
 
-- A slot starts to post within a fraction of a second of its time while Selects runs.
-- Pausing or skipping a few seconds after a slot's time no longer catches it.
+- A slot starts to post within a fraction of a second of its time while Selects runs, or as soon as
+  a check under way at that moment ends.
+- Pausing or skipping a few seconds after a slot's time is usually too late to catch it.
 - The tolerance, the grace period and how late is told apart from downtime do not change: they
   count from the interval.
 - A slot adds a check or two on its day. With no slot planned, no timer is set.
