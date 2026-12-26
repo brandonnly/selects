@@ -394,12 +394,12 @@ export function createGallery(options: GalleryOptions) {
 
   /**
    * Text for the manifest from a post sent with no coordinates. An older version sent text
-   * written by hand as it was, so what gives coordinates kept private is listed as withheld. One
-   * whose select is gone is private too: nothing says it may be shown.
+   * written by hand as it was, so what gives coordinates kept private is listed as withheld. Once
+   * its select is gone nothing says where that was, or that it may be shown.
    */
   function sentText(postId: string, text: string, withheldText: string | null): string {
     const selectId = selectOf(postId);
-    const places = selectId === undefined ? [] : captures.privatePlaces(selectId);
+    const places = selectId === undefined ? "unknown" : captures.privatePlaces(selectId);
     return places !== undefined && givesCoordinates(text, places) ? (withheldText ?? "") : text;
   }
 

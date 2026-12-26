@@ -1053,6 +1053,15 @@ describe("what an entry says", () => {
     // Text without coordinates stays, and so does the frame, which never printed them.
     expect(entry?.altText).toBe("A pier at low tide.");
     expect(entry?.images.framed).not.toBeNull();
+
+    // Numbers known only from where the photo was taken stay out once it is deleted.
+    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20.5, -120.7", post.id);
+    await parts.gallery.runDue();
+    expect(manifest()?.posts[0]?.caption).toBe("");
+    library.remove(id);
+    await parts.gallery.runDue();
+    expect(manifest()?.posts[0]?.caption).toBe("");
+    expect(manifest()?.posts[0]?.altText).toBe("A pier at low tide.");
   });
 
   test("lists hand-written alt text as empty once its post's location is withheld", async () => {

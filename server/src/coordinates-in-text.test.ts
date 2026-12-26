@@ -63,6 +63,20 @@ describe("text that gives coordinates", () => {
   );
 });
 
+describe("text for a photo that is gone", () => {
+  test.each(["Low tide, 10.5, -40.2", "10 30 / 40 15"])("is taken to give coordinates: %j", (text) => {
+    expect(givesCoordinates(text)).toBe(false);
+    expect(givesCoordinates(text, "unknown")).toBe(true);
+  });
+
+  test.each(["Low tide.", "35mm, 1/250s, f/2.8, ISO 400", "One of 3 prints"])(
+    "is let through: %j",
+    (text) => {
+      expect(givesCoordinates(text, "unknown")).toBe(false);
+    },
+  );
+});
+
 describe("text without coordinates", () => {
   test.each([
     "",

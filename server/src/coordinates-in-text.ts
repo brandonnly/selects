@@ -32,11 +32,12 @@ const THOUSANDS = /^\d+,\d{3}$/;
 
 /**
  * Whether text seems to give coordinates: written in a way only coordinates are, or as numbers
- * that match one of `places`, the photo's own. It leans towards yes, as its answer stops a post
+ * that match one of `places`, the photo's own. With "unknown" places, any two numbers that could
+ * be a latitude and a longitude count. It leans towards yes, as its answer stops a post
  * with a reason and never changes the text. It cannot see a place given in words, such as its
  * name or "ten and a half north", or behind a shortened map link.
  */
-export function givesCoordinates(text: string, places: readonly Point[] = []): boolean {
+export function givesCoordinates(text: string, places: readonly Point[] | "unknown" = []): boolean {
   const plain = tidy(text);
   if (!/\d/.test(plain)) return false;
   if (SHAPES.some((shape) => shape.test(plain))) return true;
@@ -45,13 +46,18 @@ export function givesCoordinates(text: string, places: readonly Point[] = []): b
     if (toNumber(first) <= 90 && toNumber(second) <= 180) return true;
   }
   const values = valuesIn(plain);
-  return places.some((place) => {
-    const latitudes = values.filter((value) => matches(value, place.latitude));
-    const longitudes = values.filter((value) => matches(value, place.longitude));
-    // One number can be both only when the text has it twice.
-    return latitudes.some((a) => longitudes.some((b) => a.end <= b.start || b.end <= a.start));
-  });
+  if (places === "unknown") return apart(values, values);
+  return places.some((place) =>
+    apart(
+      values.filter((value) => matches(value, place.latitude)),
+      values.filter((value) => matches(value, place.longitude)),
+    ),
+  );
 }
+
+/** Whether each list has a value written apart from one in the other: one number is never both. */
+const apart = (some: readonly Value[], others: readonly Value[]) =>
+  some.some((a) => others.some((b) => a.end <= b.start || b.end <= a.start));
 
 /** One form of each mark a coordinate is written with, and no invisible characters. */
 function tidy(text: string): string {
