@@ -42,17 +42,20 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   select to the pool. A container Instagram shows unpublished ten minutes after the request
   also returns it.
 - **Privacy is checked four times for each upload.** The frame and caption are built from
-  `published(id)`, and the published capture data is taken again before the upload, after it and
-  before the publish call. A change builds both again; a container made under the old rules is never
+  `published(id)`, and the published capture data is taken again right before the upload, after it
+  and before the publish call. A change builds both again; a container made under the old rules is never
   published, and its frame is deleted from the bucket.
-- **Text written by hand gives coordinates only when the location is published.** A caption or
-  alt text written for a select can hold them, most often because it was copied from the template
-  before the location was hidden. While the select has no published location (hidden on its own,
-  in a privacy zone, cleared or never there), text that seems to give coordinates stops the post
-  like text over a limit: Post now and the caption editor say why, slots pass the select over and
-  the Queue screen lists it. The text is never changed, as it cannot be scrubbed safely and its
-  owner would not see it happen. Degrees, decimal pairs, labelled and compass forms, map links and
-  plus codes count, and so do numbers that match where the photo was taken.
+- **Text written by hand is trusted by when it was saved, not by what it says.** A caption or alt
+  text written for a select can give its location, most often because it was copied from the
+  template, and no check recognises every way to write a place. So Selects stores whether the text
+  was last saved while the location was published. Once it is not (hidden on its own, in a privacy
+  zone, or its coordinates cleared), such text stops the post before anything is uploaded: Post now,
+  a dry run and the caption editor say why, slots pass the select over and the Queue screen lists it.
+  Saving it again, changed or not, with the editor showing that, confirms it. A save from an editor
+  that still showed the location as published does not. The text is never changed by Selects.
+- **Coordinates as Selects prints them are refused even then.** While the location is not published,
+  text holding the file's or the edited coordinates exactly as a frame or caption prints them, in
+  degrees, minutes and seconds or in decimals, is not saved or posted.
 - **The hashtag set is chosen once and stored with the post.**
 - **"Post now" confirms what it shows.** The POST carries the caption, alt text, dry run, mode,
   account and a fingerprint of the frame's inputs, and the server refuses it if any changed. A
@@ -73,14 +76,12 @@ post cannot be taken back from Selects, so each of these leans towards sending n
 ## Consequences
 
 - A fresh install posts nothing until `INSTAGRAM_API=live` is set.
-- Some ways of giving a place in text written by hand are not recognised, and leaving them out is up
-  to the owner: words (its name, or a coordinate spelled out), a shortened map link, and UTM, MGRS or
-  geohash references. For a select with no coordinates left to compare with, neither are whole
-  degrees with no label or compass letter, nor two unsigned numbers, unless both have three decimals
-  or one has four.
-- Editing coordinates to another place publishes that place, unless the location is hidden or either
-  place is in a privacy zone. Text that still gives the first place is then sent as written.
-- Text with numbers written like coordinates can be refused though it gives no place.
+- Text saved before Selects kept track counts as saved while the location was published, also for a
+  select that never had one: its owner saves it once more before it posts.
+- Text its owner confirmed is posted as written. A place it still gives in any other form is up to
+  them.
+- Text saved while the location was published is sent as written while it is published, also when
+  the coordinates were edited to another place since.
 - A post marked `unconfirmed` waits for Instagram or the owner. Selects never guesses.
 - If Instagram publishes a container more than ten minutes after it was asked to, after the
   select's capture data changed, a second post is possible. This is accepted as remote.

@@ -836,172 +836,245 @@ describe("location privacy while publishing", () => {
     expect(instagram.media[0]?.caption).toBe(withheldCaption);
   });
 
-  describe("with coordinates in text written for the photo", () => {
-    /** The template's caption as "Write its own" copies it, saved while the location was shown. */
-    async function copied(parts: ReturnType<typeof setup>, field: "caption" | "altText" = "caption") {
-      const id = await addSelect("portrait");
-      const text = parts.publisher.preview([id])?.caption ?? "";
-      expect(text).toContain("10°30'00\"N 40°15'00\"W");
-      parts.captionStore.setOverride(id, { caption: null, altText: null, [field]: text });
-      return id;
-    }
+  describe("with text written for the photo", () => {
+    type Parts = ReturnType<typeof setup>;
+    const AGAIN = "was last saved while its location was showing";
+    const hide = ({ captures }: Parts, id: string) => captures.save(id, { edits: {}, locationHidden: true });
+    /** What saving it again does, with the editor showing that the location is not published. */
+    const confirm = ({ captionStore }: Parts, id: string) =>
+      captionStore.setOverride(id, captionStore.override(id), false);
+    const write = ({ captionStore }: Parts, id: string, caption: string) =>
+      captionStore.setOverride(id, { caption, altText: null });
+    const uploads = () => fakeBucket.requests.filter(({ method }) => method === "PUT");
     const expectNothingSent = () => {
       expect(instagram.media).toHaveLength(0);
       expect(instagram.containers()).toHaveLength(0);
+      expect(uploads()).toHaveLength(0);
     };
 
-    for (const [how, hide] of [
-      ["its own switch", ({ captures }, id) => captures.save(id, { edits: {}, locationHidden: true })],
+    const HIDINGS: [string, (parts: Parts, id: string) => unknown][] = [
+      ["its own switch", hide],
       ["a privacy zone", ({ zones }) => zones.add(zoneAroundPortrait)],
       [
-        "a zone around where the file says, after the coordinates were cleared",
-        ({ captures, zones }, id) => {
-          captures.save(id, { edits: { coordinates: null }, locationHidden: false });
-          zones.add(zoneAroundPortrait);
-        },
+        "clearing its coordinates",
+        ({ captures }, id) => captures.save(id, { edits: { coordinates: null }, locationHidden: false }),
       ],
-    ] satisfies [string, (parts: ReturnType<typeof setup>, id: string) => unknown][]) {
-      test(`is not sent once its location is hidden by ${how}, and says why`, async () => {
+    ];
+    for (const [how, change] of HIDINGS) {
+      test(`saved before its location was hidden by ${how}, is not sent until it is saved again`, async () => {
         const parts = setup();
         await connect(parts.account);
-        const id = await copied(parts);
-        const text = parts.captionStore.override(id).caption;
-        hide(parts, id);
+        const id = await addSelect("portrait");
+        write(parts, id, "Low tide.");
+        change(parts, id);
 
         const preview = parts.publisher.preview([id]);
-        expect(preview?.problems.join(" ")).toContain("location is not published");
-        // Shown as it was written: refused, never silently changed.
-        expect(preview?.caption).toBe(text ?? "");
-
-        const post = await postNow(parts.publisher, id);
-
-        expect(post.state).toBe("failed");
-        expect(post.error).toContain("location is not published");
+        expect(preview?.problems.join(" ")).toContain(AGAIN);
+        // Shown as it was written: refused, never changed.
+        expect(preview?.caption).toBe("Low tide.");
+        const refused = await postNow(parts.publisher, id);
+        expect(refused.state).toBe("failed");
+        expect(refused.error).toContain(AGAIN);
         expectNothingSent();
         expect(library.pool()).toEqual([id]);
+
+        confirm(parts, id);
+        expect((await postNow(parts.publisher, id)).state).toBe("published");
+        expect(instagram.media[0]?.caption).toBe("Low tide.");
       });
     }
+
+    test.each([
+      "20,120",
+      "２０°３０′ １２０°４５′",
+      "٢٠٫٥، ١٢٠٫٧٥",
+      "9qcj+2v",
+      "https://maps.example/place/Pier/@10.5000,-40.2500,15z/data=!3d10.5!4d-40.25",
+      "Ten and a half north, by the old pier",
+    ])("whatever it says, is not sent when it dates from before hiding: %s", async (text) => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, text);
+      hide(parts, id);
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expectNothingSent();
+    });
+
+    test("is not sent once coordinates typed for the photo are cleared", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("noExif");
+      const coordinates = { latitude: 20, longitude: -120 };
+      parts.captures.save(id, { edits: { coordinates }, locationHidden: false });
+      write(parts, id, "Low tide, 20, 120");
+      expect(parts.publisher.preview([id])?.problems).toEqual([]);
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expectNothingSent();
+    });
 
     test("is not sent in its alt text either", async () => {
       const parts = setup();
       await connect(parts.account);
-      const id = await copied(parts, "altText");
-      parts.captures.save(id, { edits: {}, locationHidden: true });
+      const id = await addSelect("portrait");
+      parts.captionStore.setOverride(id, { caption: null, altText: "The pier." });
+      hide(parts, id);
 
-      const post = await postNow(parts.publisher, id);
-
-      expect(post.state).toBe("failed");
-      expect(post.error).toContain("alt text");
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
       expectNothingSent();
+    });
+
+    test("is sent when it was saved with the location not published, and still once it is shown and hidden again", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const never = await addSelect("noExif");
+      parts.captionStore.setOverride(never, { caption: "A scan. 20, 120", altText: null }, false);
+      expect((await postNow(parts.publisher, never)).state).toBe("published");
+
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      parts.captionStore.setOverride(id, { caption: "Low tide.", altText: null }, false);
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+      hide(parts, id);
+      expect((await postNow(parts.publisher, id)).state).toBe("published");
+    });
+
+    test("is refused even once confirmed when it has the photo's coordinates as Selects prints them", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      const edited = { latitude: -33.25, longitude: 18.5 };
+      parts.captures.save(id, { edits: { coordinates: edited }, locationHidden: true });
+      for (const printed of [
+        "10°30'00\"N 40°15'00\"W",
+        "10.5000, -40.2500",
+        "33°15'00\"S 18°30'00\"E",
+        "-33.2500, 18.5000",
+      ]) {
+        parts.captionStore.setOverride(id, { caption: `Low tide. ${printed}`, altText: null }, false);
+        const post = await postNow(parts.publisher, id);
+        expect([printed, post.state]).toEqual([printed, "failed"]);
+        expect(post.error).toContain("has its coordinates");
+      }
+      expectNothingSent();
+    });
+
+    test("tells why in what a dry run records", async () => {
+      const { publisher, captures, captionStore } = setup();
+      const id = await addSelect("portrait");
+      captionStore.setOverride(id, { caption: "Low tide.", altText: null });
+      captures.save(id, { edits: {}, locationHidden: true });
+
+      const post = await postNow(publisher, id, { dryRun: true });
+
+      expect(publisher.dryRuns()[0]?.id).toBe(post.id);
+      expect(publisher.dryRuns()[0]?.report?.problems.join(" ")).toContain(AGAIN);
     });
 
     test("is not sent by a retry after its location is hidden", async () => {
       const parts = setup();
       await connect(parts.account);
-      const id = await copied(parts);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
       instagram.fail("container", "transient");
       const post = await postNow(parts.publisher, id);
       expect(post.state).toBe("retrying");
-
-      parts.captures.save(id, { edits: {}, locationHidden: true });
+      hide(parts, id);
       await after(parts.publisher, 2 * MINUTE);
 
-      expect(parts.publisher.post(post.id)?.state).toBe("failed");
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
       expect(instagram.media).toHaveLength(0);
-    });
-
-    test("is not published when its location is hidden after the upload", async () => {
-      let hide = () => {};
-      const parts = setup({
-        wrapApi: (api) => ({
-          ...api,
-          async containerStatus(...args) {
-            const status = await api.containerStatus(...args);
-            hide();
-            return status;
-          },
-        }),
-      });
-      await connect(parts.account);
-      const id = await copied(parts);
-      hide = () => parts.captures.save(id, { edits: {}, locationHidden: true });
-
-      const post = await postNow(parts.publisher, id);
-
-      expect(post.state).toBe("failed");
-      expect(instagram.media).toHaveLength(0);
-      expect(fakeBucket.objects.size).toBe(0);
-    });
-
-    test("is not sent for a photo with no location, whose coordinates may have been cleared", async () => {
-      const parts = setup();
-      await connect(parts.account);
-      const id = await addSelect("noExif");
-      const typed = { latitude: 10.5, longitude: -40.25 };
-      parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
-      parts.captionStore.setOverride(id, { caption: "10°30'00\"N 40°15'00\"W", altText: null });
-      expect(parts.publisher.preview([id])?.problems).toEqual([]);
-      parts.zones.add(zoneAroundPortrait);
-      parts.captures.save(id, { edits: {}, locationHidden: false });
-
-      expect((await postNow(parts.publisher, id)).state).toBe("failed");
-      expectNothingSent();
-    });
-
-    test("never reaches Instagram when its location is hidden during the upload", async () => {
-      let hide = () => {};
-      const parts = setup({
-        wrapBucket: (bucket) => ({
-          ...bucket,
-          put: async (...args) => {
-            await bucket.put(...args);
-            hide();
-          },
-        }),
-      });
-      await connect(parts.account);
-      const id = await copied(parts);
-      hide = () => parts.captures.save(id, { edits: {}, locationHidden: true });
-
-      expect((await postNow(parts.publisher, id)).state).toBe("failed");
-      expectNothingSent();
-      expect(fakeBucket.objects.size).toBe(0);
     });
 
     test("is not published by a container an older version made for a hidden photo", async () => {
       const parts = setup();
       await connect(parts.account);
-      const id = await copied(parts);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide, 20, 120");
       // Asked to publish and refused, so the container is finished and may be asked again.
       instagram.fail("publish", "transient");
       const post = await postNow(parts.publisher, id);
       expect(post.state).toBe("retrying");
-      expect(instagram.containers()[0]?.caption).toContain("10°30'00\"N");
-      // As the older version would leave it: made with the location already hidden.
-      parts.captures.save(id, { edits: {}, locationHidden: true });
-      db.query("UPDATE posts SET confirmed = NULL, capture = ? WHERE id = ?").run(
-        JSON.stringify([parts.captures.published(id)]),
-        post.id,
-      );
-
+      // As the older version leaves it: made and confirmed with the location already hidden.
+      hide(parts, id);
+      db.query(
+        "UPDATE posts SET confirmed = substr(confirmed, 34) || ':' || substr(confirmed, 34), capture = ? WHERE id = ?",
+      ).run(JSON.stringify([parts.captures.published(id)]), post.id);
       await after(parts.publisher, 2 * MINUTE);
       await after(parts.publisher, 11 * MINUTE);
 
-      expect(parts.publisher.post(post.id)?.state).not.toBe("published");
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
       expect(instagram.media).toHaveLength(0);
     });
 
-    test("is sent while its location is shown, and once the text has none", async () => {
-      const parts = setup();
+    /** Runs `during` once, as the first request of its kind is under way. */
+    const withHidingDuring = async (moment: "upload" | "processing" | "deletion") => {
+      let act = () => {};
+      const once = () => {
+        act();
+        act = () => {};
+      };
+      const parts = setup({
+        wrapBucket: (bucket) => ({
+          ...bucket,
+          put: async (...args) => {
+            await bucket.put(...args);
+            if (moment === "upload") once();
+          },
+          delete: async (key) => {
+            await bucket.delete(key);
+            if (moment === "deletion") once();
+          },
+        }),
+        wrapApi: (api) => ({
+          ...api,
+          async containerStatus(...args) {
+            const status = await api.containerStatus(...args);
+            if (moment === "processing") once();
+            return status;
+          },
+        }),
+      });
       await connect(parts.account);
-      const shown = await copied(parts);
-      expect((await postNow(parts.publisher, shown)).state).toBe("published");
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      return { parts, id, arm: () => (act = () => hide(parts, id)) };
+    };
 
-      const hidden = await addSelect("landscape");
-      parts.captures.save(hidden, { edits: {}, locationHidden: true });
-      parts.captionStore.setOverride(hidden, { caption: "Low tide, 1/250 at f/2.8.", altText: null });
-      expect((await postNow(parts.publisher, hidden)).state).toBe("published");
-      expect(instagram.media.map((media) => media.caption)).toContain("Low tide, 1/250 at f/2.8.");
+    test("never reaches Instagram when its location is hidden during the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("upload");
+      arm();
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.containers()).toHaveLength(0);
+      expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test("is not published when its location is hidden after the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("processing");
+      arm();
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.media).toHaveLength(0);
+      expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test("is not uploaded when its location is hidden while an earlier frame is deleted", async () => {
+      const { parts, id, arm } = await withHidingDuring("deletion");
+      // The first attempt leaves its frame in the bucket for the retry to replace.
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      expect(uploads()).toHaveLength(1);
+      arm();
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
+      expect(uploads()).toHaveLength(1);
+      expect(instagram.media).toHaveLength(0);
     });
   });
 });

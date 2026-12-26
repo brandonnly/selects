@@ -5,7 +5,6 @@ import { type Bucket, BucketError, type ObjectHeaders } from "./bucket";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
-import { givesCoordinates } from "./coordinates-in-text";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "./frame";
 import { errorKind, type Library } from "./library";
 import type { Settings } from "./settings";
@@ -133,6 +132,7 @@ type Listed = Row & {
   alt_text: string;
   withheld_caption: string | null;
   withheld_alt_text: string | null;
+  own_text_checked: number | null;
   capture: string;
   permalink: string | null;
   published_at: number | null;
@@ -352,8 +352,8 @@ export function createGallery(options: GalleryOptions) {
   function build(base: string): { body: string; hash: string } {
     const rows = db
       .query<Listed, [InstagramMode]>(
-        `SELECT g.*, p.caption, p.alt_text, p.withheld_caption, p.withheld_alt_text, p.capture,
-                p.permalink, p.published_at, p.created_at
+        `SELECT g.*, p.caption, p.alt_text, p.withheld_caption, p.withheld_alt_text,
+                p.own_text_checked, p.capture, p.permalink, p.published_at, p.created_at
            FROM gallery_posts g JOIN posts p ON p.id = g.post_id
           WHERE g.mode = ? AND g.state = 'written'
           ORDER BY COALESCE(p.published_at, p.created_at) DESC, g.post_id`,
@@ -392,27 +392,19 @@ export function createGallery(options: GalleryOptions) {
     );
   }
 
-  /**
-   * Text for the manifest from a post sent with no coordinates. An older version sent text
-   * written by hand as it was, so what gives coordinates kept private is listed as withheld. Once
-   * its select is gone nothing says where that was, or that it may be shown.
-   */
-  function sentText(postId: string, text: string, withheldText: string | null): string {
-    // The template's text never gives them: only text written by hand needs the select looked up.
-    if (text === withheldText || !/\p{N}/u.test(text)) return text;
-    const selectId = selectOf(postId);
-    const places = selectId === undefined ? "unknown" : captures.privatePlaces(selectId);
-    return places !== undefined && givesCoordinates(text, places) ? (withheldText ?? "") : text;
-  }
-
   function entry(base: string, row: Listed, currentZones: ReturnType<Zones["list"]>): ManifestEntry {
     const sent = snapshotOf(row.capture);
     const hidden = withheld(sent, row.post_id, currentZones);
     const latitude = sent?.latitude ?? null;
     const longitude = sent?.longitude ?? null;
     const located = latitude !== null && longitude !== null;
+    // Sent with no location, text written by hand is listed only when the post recorded that its
+    // owner had checked it. An older version sent it unchecked, and what the select says now never
+    // brings it back: nothing tells what it gives away.
     const listed = (text: string, withheldText: string | null) =>
-      hidden ? (withheldText ?? "") : located ? text : sentText(row.post_id, text, withheldText);
+      hidden || (!located && text !== withheldText && row.own_text_checked !== 1)
+        ? (withheldText ?? "")
+        : text;
     return {
       id: row.post_id,
       postedAt: new Date(row.published_at ?? row.created_at).toISOString(),
@@ -439,7 +431,10 @@ export function createGallery(options: GalleryOptions) {
         iso: sent?.iso ?? null,
         takenAt: sent?.capturedAt ?? null,
       },
-      location: !hidden && located ? { latitude: round(latitude), longitude: round(longitude) } : null,
+      location:
+        !hidden && latitude !== null && longitude !== null
+          ? { latitude: round(latitude), longitude: round(longitude) }
+          : null,
     };
   }
 

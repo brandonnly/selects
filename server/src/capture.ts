@@ -182,9 +182,8 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
     },
 
     /**
-     * The places known for a select whose location is not published, which text written for it must
-     * not give; undefined when it is published. Empty when it has no coordinates: they may have
-     * been cleared since the text was written. Never for publishing.
+     * Every place known for a select whose location is not published: the file's and the edited one.
+     * Undefined when it is published, and empty when it has no coordinates. Never for publishing.
      */
     privatePlaces(id: string): Point[] | undefined {
       const select = library.get(id);

@@ -184,6 +184,8 @@ type PostRow = {
   /** The caption and alt text as they read with the location withheld. Null before version 8. */
   withheld_caption: string | null;
   withheld_alt_text: string | null;
+  /** See `Content.ownTextChecked`. Null before version 10. */
+  own_text_checked: number | null;
   hashtag_set: string | null;
   /** The published capture data the post was built from, as JSON: one per select. */
   capture: string;
@@ -237,7 +239,9 @@ type Content = {
   withheldCaption: string;
   withheldAltText: string;
   hashtagSet: string | null;
-  /** Its limits, and coordinates written by hand while its location is not published: neither is sent. */
+  /** Text written by hand was saved with its owner knowing that the location is not published. */
+  ownTextChecked: boolean;
+  /** Its limits, and text written by hand that may give a location not published: neither is sent. */
   check: LimitCheck;
 };
 
@@ -391,6 +395,8 @@ export function createPublisher(options: PublisherOptions) {
       override: undefined,
     });
     const check = checkCaption(caption);
+    const savedPublished = captionStore.savedPublished(firstId);
+    const places = captures.privatePlaces(firstId);
     return {
       sources,
       fingerprint: JSON.stringify(sources.map((source) => source.capture)),
@@ -399,9 +405,10 @@ export function createPublisher(options: PublisherOptions) {
       withheldCaption: (override?.caption ?? null) === null ? withheld.caption : "",
       withheldAltText: (override?.altText ?? null) === null ? withheld.altText : "",
       hashtagSet: caption.hashtagSet,
+      ownTextChecked: places !== undefined && !savedPublished,
       check: {
         ...check,
-        problems: [...locationProblems(override, captures.privatePlaces(firstId)), ...check.problems],
+        problems: [...locationProblems(override, savedPublished, places), ...check.problems],
       },
     };
   }
@@ -479,8 +486,8 @@ export function createPublisher(options: PublisherOptions) {
   function insertPost(id: string, selectIds: string[], content: Content, extra: Partial<PostRow>) {
     db.query(
       `INSERT INTO posts (id, state, mode, account_id, confirmed, caption, alt_text, withheld_caption,
-         withheld_alt_text, hashtag_set, capture, report, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         withheld_alt_text, own_text_checked, hashtag_set, capture, report, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       extra.state ?? "publishing",
@@ -491,6 +498,7 @@ export function createPublisher(options: PublisherOptions) {
       content.altText,
       content.withheldCaption,
       content.withheldAltText,
+      content.ownTextChecked ? 1 : 0,
       content.hashtagSet,
       content.fingerprint,
       extra.report ?? null,
@@ -713,6 +721,7 @@ export function createPublisher(options: PublisherOptions) {
           now.altText === post.alt_text &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         ) {
+          update({ own_text_checked: now.ownTextChecked ? 1 : 0 });
           return publishContainer(post.container_id);
         }
         if (clock.now() - post.publish_requested_at < PUBLISH_SETTLE_MS) {
@@ -741,6 +750,7 @@ export function createPublisher(options: PublisherOptions) {
         alt_text: content.altText,
         withheld_caption: content.withheldCaption,
         withheld_alt_text: content.withheldAltText,
+        own_text_checked: content.ownTextChecked ? 1 : 0,
         capture: content.fingerprint,
       });
       if (content.check.problems.length > 0) {
@@ -759,9 +769,10 @@ export function createPublisher(options: PublisherOptions) {
       };
 
       const jpeg = await render(content);
-      // Taken again before the upload: a privacy zone may have been added while it rendered.
-      if (!unchanged()) continue;
       await dropObject(post.id);
+      // Taken again right before the upload: a privacy zone may have been added while the frame
+      // rendered, or while an earlier one was being deleted.
+      if (!unchanged()) continue;
       const key = bucket.newKey();
       update({ object_key: key });
       await bucket.put(key, jpeg, async () => {

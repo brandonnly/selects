@@ -106,6 +106,8 @@ single-tenant: there are no users, roles or second accounts. Everything personal
 - A select inside any zone, or with no GPS data, has no coordinates on its frame, in its caption
   or in the manifest.
 - Any other select can have its location hidden individually.
+- A caption or alt text written for a select while its location was published is not posted once it
+  no longer is, until its owner has checked it and saved it again.
 
 ### Instagram
 

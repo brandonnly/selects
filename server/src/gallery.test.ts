@@ -1035,48 +1035,68 @@ describe("what an entry says", () => {
     expect(entry?.altText).toBe("Photograph with Fixture Optics FX-3");
   });
 
-  test("lists text with coordinates as empty for a photo an older version posted while its location was hidden", async () => {
-    const parts = setup();
-    await connect(parts.account);
-    const id = await addFile(large);
-    parts.captures.save(id, { edits: {}, locationHidden: true });
-    parts.captionStore.setOverride(id, { caption: "Low tide.", altText: "A pier at low tide." });
-    const post = await postNow(parts, id);
-    expect(manifest()?.posts[0]?.caption).toBe("Low tide.");
+  describe("for a post sent with no published location", () => {
+    type Parts = ReturnType<typeof setup>;
+    const HIDDEN = { edits: {}, locationHidden: true };
+    /** A post of a hidden photo as an older version left it: nothing says its text was checked. */
+    async function sentByOlderVersion(parts: Parts, caption: string) {
+      await connect(parts.account);
+      const id = await addFile(large);
+      parts.captures.save(id, HIDDEN);
+      parts.captionStore.setOverride(id, { caption, altText: null }, false);
+      const post = await postNow(parts, id);
+      expect(manifest()?.posts[0]?.caption).toBe(caption);
+      db.query("UPDATE posts SET own_text_checked = NULL WHERE id = ?").run(post.id);
+      return id;
+    }
+    const listed = async (parts: Parts) => {
+      await parts.gallery.runDue();
+      return manifest()?.posts[0];
+    };
 
-    // As the older version posted it.
-    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20°30'00\"S 120°45'00\"W", post.id);
-    await parts.gallery.runDue();
+    test("by an older version, lists hand-written text as empty whatever becomes of the photo", async () => {
+      const parts = setup();
+      const id = await sentByOlderVersion(parts, "Low tide, 20, 120");
+      const entry = await listed(parts);
+      expect(entry?.caption).toBe("");
+      // The template's text and the frame never gave the location: they stay.
+      expect(entry?.altText).toBe("Photograph with Fixture Optics FX-3");
+      expect(entry?.images.framed).not.toBeNull();
 
-    const [entry] = manifest()?.posts ?? [];
-    expect(entry?.caption).toBe("");
-    // Text without coordinates stays, and so does the frame, which never printed them.
-    expect(entry?.altText).toBe("A pier at low tide.");
-    expect(entry?.images.framed).not.toBeNull();
-
-    // Written with full-width digits.
-    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("２０°３０′００″S １２０°４５′００″W", post.id);
-    await parts.gallery.runDue();
-    expect(manifest()?.posts[0]?.caption).toBe("");
-
-    // Whole degrees count only against where the photo was taken.
-    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20, 120", post.id);
-    parts.captures.save(id, {
-      edits: { coordinates: { latitude: -20, longitude: -120 } },
-      locationHidden: true,
+      const changes: (() => unknown)[] = [
+        () => parts.captures.save(id, { edits: {}, locationHidden: false }),
+        () => parts.zones.add(zoneAroundLarge),
+        () =>
+          parts.captures.save(id, {
+            edits: { coordinates: { latitude: 1, longitude: 2 } },
+            locationHidden: false,
+          }),
+        () => parts.zones.list().map((zone) => parts.zones.remove(zone.id)),
+        () => parts.captionStore.setOverride(id, { caption: "Low tide, 20, 120", altText: null }, false),
+        () => library.remove(id),
+      ];
+      for (const change of changes) {
+        change();
+        // Written again from nothing, so what is listed is what is decided now.
+        fakeBucket.objects.delete("posts.json");
+        db.query("UPDATE posts SET permalink = permalink || '/' WHERE permalink IS NOT NULL").run();
+        expect((await listed(parts))?.caption).toBe("");
+      }
     });
-    await parts.gallery.runDue();
-    expect(manifest()?.posts[0]?.caption).toBe("");
-    parts.captures.save(id, { edits: {}, locationHidden: true });
 
-    // Numbers known only from where the photo was taken stay out once it is deleted.
-    db.query("UPDATE posts SET caption = ? WHERE id = ?").run("Low tide, 20.5, -120.7", post.id);
-    await parts.gallery.runDue();
-    expect(manifest()?.posts[0]?.caption).toBe("");
-    library.remove(id);
-    await parts.gallery.runDue();
-    expect(manifest()?.posts[0]?.caption).toBe("");
-    expect(manifest()?.posts[0]?.altText).toBe("A pier at low tide.");
+    test("lists hand-written text its owner had checked, also once the photo is shown or deleted", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addFile(large);
+      parts.captures.save(id, HIDDEN);
+      parts.captionStore.setOverride(id, { caption: "Low tide.", altText: "A pier." }, false);
+      await postNow(parts, id);
+      expect(manifest()?.posts[0]).toMatchObject({ caption: "Low tide.", altText: "A pier." });
+
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+      library.remove(id);
+      expect(await listed(parts)).toMatchObject({ caption: "Low tide.", altText: "A pier." });
+    });
   });
 
   test("lists hand-written alt text as empty once its post's location is withheld", async () => {

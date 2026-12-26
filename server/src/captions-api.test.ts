@@ -288,48 +288,66 @@ describe("a select whose location is withheld", () => {
     expect(await caption()).not.toContain("10°");
   });
 
-  test("says why text written for it with coordinates can't be posted, and refuses to save more", async () => {
-    const id = await addSelect("portrait");
-    const own = { caption: `Low tide, ${coordinates} 40°15'00"W`, altText: null };
-    expect((await send("PUT", `/api/selects/${id}/caption`, own)).status).toBe(200);
-    const check = async () =>
-      (await json(await request(`/api/selects/${id}/caption`))).check as { problems: string[] };
-    expect((await check()).problems).toEqual([]);
+  describe("has text written for it", () => {
+    const own = { caption: "Low tide.", altText: null };
+    const setHidden = (id: string, locationHidden: boolean) =>
+      send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden });
+    const save = (id: string, body: object) => send("PUT", `/api/selects/${id}/caption`, body);
+    const location = async (id: string) => (await json(await request(`/api/selects/${id}/caption`))).location;
+    const posts = async (id: string) =>
+      (await json(await request(`/api/selects/${id}/publish`))).check.problems;
 
-    await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
+    test("stopped until its owner saves it again, told that the location is not published", async () => {
+      const id = await addSelect("portrait");
+      await save(id, { ...own, locationPublished: true });
+      expect(await location(id)).toMatchObject({ published: true, problems: [] });
+      await setHidden(id, true);
 
-    const reason =
-      "The caption written for this photo seems to give coordinates, but its location is not published. Take them out, or use the template.";
-    expect((await check()).problems).toEqual([reason]);
-    const refused = await send("PUT", `/api/selects/${id}/caption`, own);
-    expect(refused.status).toBe(422);
-    expect((await json(refused)).problems).toEqual([reason]);
-    // What was written stays as it is until its owner changes it.
-    expect((await json(await request(`/api/selects/${id}/caption`))).own).toEqual(own);
-    expect(
-      (await send("PUT", `/api/selects/${id}/caption`, { caption: "Low tide.", altText: null })).status,
-    ).toBe(200);
-    expect((await check()).problems).toEqual([]);
-  });
+      const { problems, checkAgain, published } = await location(id);
+      expect(published).toBe(false);
+      expect(problems).toEqual([checkAgain]);
+      expect(await posts(id)).toEqual([checkAgain]);
 
-  test("has text being written for it checked for coordinates before it is saved", async () => {
-    const id = await addSelect("portrait");
-    await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
-    const check = async (own: { caption: string | null; altText: string | null }) =>
-      json(
-        await send("POST", "/api/captions/check", {
-          caption: own.caption ?? "From the template",
-          altText: own.altText ?? "From the template",
-          own: { selectId: id, ...own },
-        }),
-      );
+      // Saved from an editor opened before, or by one that does not say: its owner was not told.
+      for (const stale of [{ ...own, locationPublished: true }, own]) {
+        const saved = await json(await save(id, stale));
+        expect(saved.location.problems).toEqual([checkAgain]);
+      }
 
-    const body = await check({ caption: "Low tide", altText: "At 10.5000, -40.2500" });
-    expect(body.locationProblems).toEqual([
-      "The alt text written for this photo seems to give coordinates, but its location is not published. Take them out, or use the template.",
-    ]);
-    expect(body.problems).toEqual(body.locationProblems);
-    expect((await check({ caption: "Low tide", altText: null })).locationProblems).toEqual([]);
+      const confirmed = await json(await save(id, { ...own, locationPublished: false }));
+      expect(confirmed).toMatchObject({ own, location: { published: false, problems: [] } });
+      expect(await posts(id)).toEqual([]);
+    });
+
+    test("stopped again once it is saved while the location is published, whatever the editor showed", async () => {
+      const id = await addSelect("portrait");
+      await save(id, { ...own, locationPublished: false });
+      await setHidden(id, true);
+      expect((await location(id)).problems).toHaveLength(1);
+    });
+
+    test("refused with its coordinates as Selects prints them, and kept as it was", async () => {
+      const id = await addSelect("portrait");
+      await save(id, own);
+      await setHidden(id, true);
+      const refused = await save(id, {
+        caption: null,
+        altText: "The pier at 10.5000, -40.2500",
+        locationPublished: false,
+      });
+      expect(refused.status).toBe(422);
+      expect((await json(refused)).problems).toEqual([
+        "The alt text written for this photo has its coordinates, and its location isn't published. Take them out, or use the template.",
+      ]);
+      expect((await json(await request(`/api/selects/${id}/caption`))).own).toEqual(own);
+    });
+
+    test("let through when it never had a location", async () => {
+      const id = await addSelect("noExif");
+      await save(id, { ...own, locationPublished: false });
+      expect((await location(id)).problems).toEqual([]);
+      expect(await posts(id)).toEqual([]);
+    });
   });
 
   test("has none in a preview either", async () => {
@@ -374,7 +392,6 @@ describe("caption check", () => {
       altTextCharacters: 7,
       warnings: ["The caption is 2,000 characters, near Instagram's limit of 2,200."],
       problems: [],
-      locationProblems: [],
     });
   });
 });

@@ -14,6 +14,7 @@ type Loaded = {
   /** What the templates make, whether or not something is written for the select. */
   fromTemplate: Built;
   limits: { characters: number; hashtags: number; mentions: number; altTextCharacters: number };
+  location: { published: boolean; problems: string[]; checkAgain: string };
 };
 
 type Draft = { caption: string | null; altText: string | null };
@@ -25,17 +26,21 @@ type Draft = { caption: string | null; altText: string | null };
 export function SelectCaption({
   selectId,
   refresh = 0,
+  onSaved,
 }: {
   selectId: string;
   /** Changes when the select's capture data does, so the template's text is built again. */
   refresh?: number;
+  onSaved: () => void;
 }) {
   const [loaded, setLoaded] = useState<Loaded | undefined>();
   const [draft, setDraft] = useState<Draft>({ caption: null, altText: null });
   const [state, setState] = useState<
     { state: "idle" | "saving" | "saved" } | { state: "failed"; problems: string[] }
   >({ state: "idle" });
-  const [check, setCheck] = useState<(LimitCheck & { locationProblems: string[] }) | undefined>();
+  const [check, setCheck] = useState<LimitCheck | undefined>();
+  /** Something was written here while the location was published, so it may give it. */
+  const [writtenPublished, setWrittenPublished] = useState(false);
   /** A save is on its way: the next waits for it, so two never cross. */
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -73,22 +78,17 @@ export function SelectCaption({
   useEffect(() => {
     if (loaded === undefined) return;
     const turn = ++checkTurn.current;
-    // Measured as it would be saved.
-    const own = normal(settled);
     api.captions.check
       .post({
-        caption: own.caption ?? loaded.fromTemplate.caption,
-        altText: own.altText ?? loaded.fromTemplate.altText,
-        own: { selectId, ...own },
+        // Measured as it would be saved.
+        caption: normal(settled).caption ?? loaded.fromTemplate.caption,
+        altText: normal(settled).altText ?? loaded.fromTemplate.altText,
       })
       .then(({ data }) => {
-        if (turn === checkTurn.current) setCheck(data ?? undefined);
+        if (turn === checkTurn.current && data) setCheck(data);
       })
-      // An answer about earlier text must not keep Save off: saving checks again.
-      .catch(() => {
-        if (turn === checkTurn.current) setCheck(undefined);
-      });
-  }, [settled, loaded, selectId]);
+      .catch(() => {});
+  }, [settled, loaded]);
 
   if (loadError) return <p className="text-sm text-destructive">Couldn't load the caption.</p>;
   if (loaded === undefined) return null;
@@ -98,12 +98,23 @@ export function SelectCaption({
   const { limits } = loaded;
   const blocked =
     check !== undefined &&
-    (check.locationProblems.length > 0 ||
-      (draft.caption !== null &&
-        (check.captionCharacters > limits.characters ||
-          check.hashtags > limits.hashtags ||
-          check.mentions > limits.mentions)) ||
+    ((draft.caption !== null &&
+      (check.captionCharacters > limits.characters ||
+        check.hashtags > limits.hashtags ||
+        check.mentions > limits.mentions)) ||
       (draft.altText !== null && check.altTextCharacters > limits.altTextCharacters));
+
+  // Text that may date from when the location was published is checked by its owner: saving it with
+  // this on screen is what tells the server they did.
+  const { location } = loaded;
+  const { caption: ownCaption, altText: ownAltText } = normal(draft);
+  const mayGiveLocation =
+    !location.published &&
+    (ownCaption !== null || ownAltText !== null) &&
+    (writtenPublished || location.problems.length > 0);
+  const locationProblems = !changed && location.problems.length > 0 ? location.problems : [];
+  if (mayGiveLocation && locationProblems.length === 0) locationProblems.push(location.checkAgain);
+  const unchecked = locationProblems.includes(location.checkAgain);
 
   latestDraft.current = draft;
   const save = async () => {
@@ -111,16 +122,21 @@ export function SelectCaption({
     setState({ state: "saving" });
     const sent = draft;
     try {
-      const { data, error } = await api.selects({ id: selectId }).caption.put(normal(sent));
+      const { data, error } = await api.selects({ id: selectId }).caption.put({
+        ...normal(sent),
+        locationPublished: location.published,
+      });
       if (data) {
         setLoaded(data);
         // Words typed while the save was on its way stay; they are simply not saved yet.
         if (latestDraft.current === sent) {
           setDraft(data.own);
+          setWrittenPublished(false);
           setState({ state: "saved" });
         } else {
           setState({ state: "idle" });
         }
+        onSaved();
       } else {
         setState({ state: "failed", problems: problemsIn(error?.value) });
       }
@@ -148,6 +164,7 @@ export function SelectCaption({
         }
         onChange={(caption) => {
           setDraft((current) => ({ ...current, caption }));
+          if (location.published) setWrittenPublished(true);
           setState({ state: "idle" });
         }}
       />
@@ -158,9 +175,15 @@ export function SelectCaption({
         rows={3}
         onChange={(altText) => {
           setDraft((current) => ({ ...current, altText }));
+          if (location.published) setWrittenPublished(true);
           setState({ state: "idle" });
         }}
       />
+      {locationProblems.map((problem) => (
+        <p key={problem} className="text-sm text-destructive">
+          {problem}
+        </p>
+      ))}
       {check && (check.problems.length > 0 || check.warnings.length > 0) && (
         <ul className="flex flex-col gap-1 text-sm">
           {check.problems.map((problem, index) => (
@@ -181,7 +204,7 @@ export function SelectCaption({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save} disabled={!changed || blocked || busy}>
+        <Button onClick={save} disabled={!(changed || unchecked) || blocked || busy}>
           {busy ? "Saving…" : "Save caption"}
         </Button>
         <p role="status" className="text-sm text-muted-foreground">

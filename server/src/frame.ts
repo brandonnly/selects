@@ -1,6 +1,7 @@
 import sharp, { type OverlayOptions } from "sharp";
 import type { PublishedCapture } from "./capture";
 import { createFontSource, type PathCommand, type Typeface, type TypefaceId } from "./typefaces";
+import type { Point } from "./zones";
 
 /** The fields that can print on a frame, in the order they print. */
 export const FRAME_FIELDS = [
@@ -98,6 +99,11 @@ function shutterSpeed(seconds: number): string {
 function coordinates(latitude: number, longitude: number, format: FrameSettings["coordinateFormat"]) {
   if (format === "decimal") return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
   return `${dms(latitude, "N", "S")} ${dms(longitude, "E", "W")}`;
+}
+
+/** A place in every way a frame or caption prints it. */
+export function printedCoordinates({ latitude, longitude }: Point): string[] {
+  return (["dms", "decimal"] as const).map((format) => coordinates(latitude, longitude, format));
 }
 
 /** 10.5 → 10°30'00"N. Rounded to the second, carrying into minutes and degrees. */
