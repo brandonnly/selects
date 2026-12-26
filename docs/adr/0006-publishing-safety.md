@@ -41,18 +41,18 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   owner to say "It was posted" (with an optional link) or "It was not posted", which returns the
   select to the pool. A container Instagram shows unpublished ten minutes after the request
   also returns it.
-- **Privacy is checked three times per attempt.** The frame and caption are built from
-  `published(id)`, and the published capture data is taken again before the upload and before
-  the publish call. A change builds both again; a container made under the old rules is never
+- **Privacy is checked four times per attempt.** The frame and caption are built from
+  `published(id)`, and the published capture data is taken again before the upload, after it and
+  before the publish call. A change builds both again; a container made under the old rules is never
   published, and its frame is deleted from the bucket.
-- **Text written by hand never gives a private location.** A caption or alt text written for a
-  select can hold coordinates, most often because it was copied from the template before the
-  location was hidden. While its location is not published (hidden on its own, in a privacy zone,
-  or its coordinates cleared), text that seems to give coordinates stops the post like text over a
-  limit: Post now and the caption editor say why, slots pass the select over and the Queue screen
-  lists it. The text is never changed, as it cannot be scrubbed safely and its owner would not see
-  it happen. Any form a coordinate is usually written in counts, not only the template's, and so
-  do numbers that match where the photo was taken.
+- **Text written by hand gives coordinates only when the location is published.** A caption or
+  alt text written for a select can hold them, most often because it was copied from the template
+  before the location was hidden. While the select has no published location (hidden on its own,
+  in a privacy zone, cleared or never there), text that seems to give coordinates stops the post
+  like text over a limit: Post now and the caption editor say why, slots pass the select over and
+  the Queue screen lists it. The text is never changed, as it cannot be scrubbed safely and its
+  owner would not see it happen. Degrees, decimal pairs, labelled and compass forms, map links and
+  plus codes count, and so do numbers that match where the photo was taken.
 - **The hashtag set is chosen once and stored with the post.**
 - **"Post now" confirms what it shows.** The POST carries the caption, alt text, dry run, mode,
   account and a fingerprint of the frame's inputs, and the server refuses it if any changed. A
@@ -73,8 +73,10 @@ post cannot be taken back from Selects, so each of these leans towards sending n
 ## Consequences
 
 - A fresh install posts nothing until `INSTAGRAM_API=live` is set.
-- A place given in words, such as its name or a coordinate spelled out, or behind a shortened map
-  link, is not recognised in text written by hand: that stays its owner's to leave out.
+- Not recognised in text written by hand, and its owner's to leave out: a place in words (its name,
+  or a coordinate spelled out), a shortened map link, and UTM, MGRS or geohash references.
+- A select whose coordinates were edited to another place is published there. Text that still gives
+  the first place is sent as written.
 - Text with numbers written like coordinates can be refused though it gives no place.
 - A post marked `unconfirmed` waits for Instagram or the owner. Selects never guesses.
 - If Instagram publishes a container more than ten minutes after it was asked to, after the

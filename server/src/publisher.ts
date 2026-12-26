@@ -237,7 +237,7 @@ type Content = {
   withheldCaption: string;
   withheldAltText: string;
   hashtagSet: string | null;
-  /** Its limits, and coordinates written by hand while its location is private: neither is sent. */
+  /** Its limits, and coordinates written by hand while its location is not published: neither is sent. */
   check: LimitCheck;
 };
 
@@ -709,6 +709,8 @@ export function createPublisher(options: PublisherOptions) {
           now !== undefined &&
           now.check.problems.length === 0 &&
           now.fingerprint === post.capture &&
+          now.caption === post.caption &&
+          now.altText === post.alt_text &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         ) {
           return publishContainer(post.container_id);
@@ -774,6 +776,11 @@ export function createPublisher(options: PublisherOptions) {
         undeleted.say();
       });
 
+      // And after it, which can take a while: Instagram is not given what may no longer be shown.
+      if (!unchanged()) {
+        await dropObject(post.id);
+        continue;
+      }
       const containerId = await api.createContainer(token, userId, {
         imageUrl: bucket.urlFor(key),
         caption: content.caption,

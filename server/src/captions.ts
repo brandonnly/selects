@@ -95,7 +95,7 @@ export function checkCaption({ caption, altText }: { caption: string; altText: s
 }
 
 /**
- * Why text written for a select can't be posted while its location is private: it seems to give
+ * Why text written for a select can't be posted while its location is not published: it seems to give
  * coordinates. It is refused, never changed, so its owner takes them out. `places` is what
  * `captures.privatePlaces` gives; undefined lets any text through.
  */
@@ -108,7 +108,7 @@ export function locationProblems(own: CaptionOverride, places: readonly Point[] 
     .filter(({ text }) => text !== null && givesCoordinates(text, places))
     .map(
       ({ what }) =>
-        `The ${what} written for this photo seems to give coordinates, but its location is kept private. Take them out, or use the template.`,
+        `The ${what} written for this photo seems to give coordinates, but its location is not published. Take them out, or use the template.`,
     );
 }
 

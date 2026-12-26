@@ -869,14 +869,14 @@ describe("location privacy while publishing", () => {
         hide(parts, id);
 
         const preview = parts.publisher.preview([id]);
-        expect(preview?.problems.join(" ")).toContain("location is kept private");
+        expect(preview?.problems.join(" ")).toContain("location is not published");
         // Shown as it was written: refused, never silently changed.
         expect(preview?.caption).toBe(text ?? "");
 
         const post = await postNow(parts.publisher, id);
 
         expect(post.state).toBe("failed");
-        expect(post.error).toContain("location is kept private");
+        expect(post.error).toContain("location is not published");
         expectNothingSent();
         expect(library.pool()).toEqual([id]);
       });
@@ -933,27 +933,39 @@ describe("location privacy while publishing", () => {
       expect(fakeBucket.objects.size).toBe(0);
     });
 
-    test("typed for a photo with no location of its own is not published once that is hidden after the upload", async () => {
+    test("is not sent for a photo with no location, whose coordinates may have been cleared", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("noExif");
+      const typed = { latitude: 10.5, longitude: -40.25 };
+      parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
+      parts.captionStore.setOverride(id, { caption: "10°30'00\"N 40°15'00\"W", altText: null });
+      expect(parts.publisher.preview([id])?.problems).toEqual([]);
+      parts.zones.add(zoneAroundPortrait);
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+
+      expect((await postNow(parts.publisher, id)).state).toBe("failed");
+      expectNothingSent();
+    });
+
+    test("never reaches Instagram when its location is hidden during the upload", async () => {
       let hide = () => {};
       const parts = setup({
-        wrapApi: (api) => ({
-          ...api,
-          async containerStatus(...args) {
-            const status = await api.containerStatus(...args);
+        wrapBucket: (bucket) => ({
+          ...bucket,
+          put: async (...args) => {
+            await bucket.put(...args);
             hide();
-            return status;
           },
         }),
       });
       await connect(parts.account);
-      const id = await addSelect("noExif");
-      parts.captionStore.setOverride(id, { caption: "Taken at 10.5000, -40.2500", altText: null });
+      const id = await copied(parts);
       hide = () => parts.captures.save(id, { edits: {}, locationHidden: true });
 
-      const post = await postNow(parts.publisher, id);
-
-      expect(post.state).toBe("failed");
-      expect(instagram.media).toHaveLength(0);
+      expect((await postNow(parts.publisher, id)).state).toBe("failed");
+      expectNothingSent();
+      expect(fakeBucket.objects.size).toBe(0);
     });
 
     test("is not published by a container an older version made for a hidden photo", async () => {
@@ -966,7 +978,7 @@ describe("location privacy while publishing", () => {
       instagram.fail("publish", "transient");
       const post = await postNow(parts.publisher, id);
       expect(post.state).toBe("retrying");
-      // As the older version left it: confirmed and built with the coordinates in the text.
+      // As an older version could leave it: built with the coordinates in the text, unconfirmed.
       parts.captionStore.setOverride(id, { caption: "Low tide. 10.5000, -40.2500", altText: null });
       db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
 

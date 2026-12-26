@@ -1257,7 +1257,7 @@ describe("publishing", () => {
       await runUntil(scheduler, publisher, "2026-11-13T12:30:00Z");
       expect(postedSelects(publisher)).toEqual([good]);
       expect(scheduler.queue()).toEqual([hidden]);
-      expect(scheduler.attention()[0]?.problems.join(" ")).toContain("location is kept private");
+      expect(scheduler.attention()[0]?.problems.join(" ")).toContain("location is not published");
     });
 
     test("is passed over in the pool for the next candidate", async () => {

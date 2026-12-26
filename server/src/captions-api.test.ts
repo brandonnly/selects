@@ -299,7 +299,7 @@ describe("a select whose location is withheld", () => {
     await send("PUT", `/api/selects/${id}/capture`, { edits: {}, locationHidden: true });
 
     const reason =
-      "The caption written for this photo seems to give coordinates, but its location is kept private. Take them out, or use the template.";
+      "The caption written for this photo seems to give coordinates, but its location is not published. Take them out, or use the template.";
     expect((await check()).problems).toEqual([reason]);
     const refused = await send("PUT", `/api/selects/${id}/caption`, own);
     expect(refused.status).toBe(422);
@@ -326,7 +326,7 @@ describe("a select whose location is withheld", () => {
 
     const body = await check({ caption: "Low tide", altText: "At 10.5000, -40.2500" });
     expect(body.locationProblems).toEqual([
-      "The alt text written for this photo seems to give coordinates, but its location is kept private. Take them out, or use the template.",
+      "The alt text written for this photo seems to give coordinates, but its location is not published. Take them out, or use the template.",
     ]);
     expect(body.problems).toEqual(body.locationProblems);
     expect((await check({ caption: "Low tide", altText: null })).locationProblems).toEqual([]);

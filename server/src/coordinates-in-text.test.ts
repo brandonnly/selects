@@ -32,35 +32,62 @@ describe("text that gives coordinates", () => {
     "10º30'N",
     "10°30",
     "10.5°N 40.25°W",
-    "10.5 N",
     "N10.5 W40.25",
+    "10.5000 N",
     "10 N, 40 W",
+    "40 W and 10 N",
     "10.5n 40.25w",
     "S 20 30 W 120 45",
+    "103000N 0401501W",
     "10 degrees 30 minutes north",
+    "10o30'00\"N 40o15'01\"W",
+    "10*30'00\"N",
+    "10⁰30′00″N",
+    "10∘30′00″",
     "lat -20.50, lon -120.750",
+    "Lat. 10.500200, Long. -40.250500",
     "Latitude: 10",
     "10.50, -40.25",
+    "-10.50 40.25",
     "10.50\n-40.25",
     "10,5074; -40,1278",
+    "-122.419416, 37.774929",
+    "10.500200°, -40.250500°",
+    "10.500200 • 40.250500",
     "１０.５０, −４０.２５",
     "10.\u200b50, -40.\u200b25",
     "https://maps.example/@10.5000,-40.2500,15z",
+    "https://maps.example/search/?api=1&query=10.500200%2C-40.250500",
+    "https://maps.example/search/10.500200,+-40.250500",
+    "https://maps.example/data=!3d10.500200!4d-40.250500",
+    "https://maps.example/place/10%C2%B030'00.4%22N+40%C2%B015'01.6%22W",
     "https://map.example/#map=15/10.5000/-40.2500",
     "https://map.example/?mlat=10.5&mlon=-40.2",
     "7FG49QCJ+2VX",
+    "9qcj%2B2v",
   ])("is found in %j whatever the photo", (text) => {
     expect(givesCoordinates(text)).toBe(true);
   });
 
-  test.each(["10.5 up and 40.2 across", "10 30 / 40 15", "10-30-00, 40-15-00", "40.25 and 10.5"])(
-    "is found in %j when it is where the photo was taken",
-    (text) => {
-      expect(givesCoordinates(text, [place])).toBe(true);
-      expect(givesCoordinates(text)).toBe(false);
-      expect(givesCoordinates(text, [{ latitude: 51, longitude: 7 }])).toBe(false);
-    },
-  );
+  test.each([
+    "10.5 up and 40.2 across",
+    "10.5041 up and 40.2459 across",
+    "10 30 / 40 15",
+    "10-30-00, 40-15-00",
+    "40.25 and 10.50",
+  ])("is found in %j when it is where the photo was taken", (text) => {
+    expect(givesCoordinates(text, [place])).toBe(true);
+    expect(givesCoordinates(text)).toBe(false);
+    expect(givesCoordinates(text, [{ latitude: 51, longitude: 7 }])).toBe(false);
+  });
+
+  test("is looked for in the longest text without holding the server up", () => {
+    const started = performance.now();
+    for (const piece of [" ", "1", "1.11 ", "1.11", "10 ", "10°", "%", "%25", "n 10 ", "-", "10.123456, "]) {
+      givesCoordinates(`1.11${piece.repeat(10_000)}`.slice(0, 10_000), [place]);
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
 });
 
 describe("text for a photo that is gone", () => {
@@ -84,6 +111,12 @@ describe("text without coordinates", () => {
     "Fixture Optics FX-1 · Fixture 24-70mm F2.8 · 35mm · 1/250s · f/2.8 · ISO 400",
     "Fixture 50mm · 1/2.5s · f/8",
     "A 2.5 s exposure. It's 2.8 or nothing",
+    "NIKKOR Z 50mm f/1.8 S · NIKKOR Z 24-70mm f/2.8 S",
+    "Viltrox AF 56mm F1.4 E and a Rolleiflex 2.8 E",
+    "A long 30 second exposure. Long 30s exposure at f/8",
+    "84° 24mm view, a 360° 4K video, 25° 10 minutes before sunset",
+    "Prints 12.50, 18.00 or 25.00 euro. 12.50-18.00, 12.50 - 18.00",
+    "Open 24.12, 26.12. Tides 06.40, 12.55. 20.30 / 25.40 cm",
     "2024-10-30, 10:30 in the morning",
     "25°C and windy, 77° F by noon",
     "Route 66 West, 200 E Main St",
