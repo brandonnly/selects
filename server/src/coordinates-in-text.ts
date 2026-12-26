@@ -5,7 +5,7 @@ const DECIMAL = String.raw`\d{1,3}(?:[.,]\d+)?`;
 /** Between the parts of a coordinate: spaces, marks for degrees, minutes and seconds, light punctuation. */
 const GAP = String.raw`[\s°'":,;/|_-]{0,4}`;
 /** Letters count in capitals only: "2.5s" is a shutter speed. */
-const COMPASS = String.raw`(?:[NSEW]|[Nn]orth|[Ss]outh|[Ee]ast|[Ww]est)`;
+const COMPASS = `(?:[NSEW]|[Nn]orth|[Ss]outh|[Ee]ast|[Ww]est)`;
 const DEGREES = String.raw`(?:°|\b[Dd]eg(?:rees?)?\b)`;
 
 /** Writing that is a coordinate whatever photo it is written for. */
