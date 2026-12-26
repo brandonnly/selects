@@ -315,4 +315,15 @@ export const migrations: readonly Migration[] = [
   -- Posts that failed before this was kept count from when they were made.
   INSERT INTO post_failures (post_id, failed_at) SELECT id, created_at FROM posts WHERE state = 'failed';
   `,
+  // 10: whether text written for a select may still give a location that is not published now.
+  // Self-contained, so it can take any position.
+  `
+  -- 1 when the text was last saved while the select's location was published, or its owner was not
+  -- told that it wasn't. Text saved before this was kept counts as such: when it was is not known.
+  ALTER TABLE select_captions ADD COLUMN saved_published INTEGER NOT NULL DEFAULT 1
+    CHECK (saved_published IN (0, 1));
+  -- 1 when the post was built with no published location and text saved with its owner knowing
+  -- that. Null for a post built before this was kept.
+  ALTER TABLE posts ADD COLUMN own_text_checked INTEGER CHECK (own_text_checked IN (0, 1));
+  `,
 ];

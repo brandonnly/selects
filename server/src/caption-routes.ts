@@ -5,12 +5,16 @@ import {
   CAPTION_LIMITS,
   type CaptionOverride,
   type CaptionTemplates,
+  CHECK_AGAIN,
   checkCaption,
   checkTemplates,
+  locationProblems,
+  printedProblems,
   TOKENS,
 } from "./captions";
 import type { PublishedCapture } from "./capture";
 import type { FrameSettings } from "./frame";
+import type { Point } from "./zones";
 
 const notFound = { error: "Not found" } as const;
 
@@ -37,6 +41,11 @@ const templatesSchema = t.Object(
 
 const overrideSchema = t.Object(
   {
+    /**
+     * Whether the writer was shown the location as published. Only text saved by someone shown that
+     * it isn't counts as checked; left out, they were not told.
+     */
+    locationPublished: t.Optional(t.Boolean()),
     caption: t.Union([t.String({ maxLength: MAX_TEXT }), t.Null()]),
     altText: t.Union([t.String({ maxLength: MAX_TEXT }), t.Null()]),
   },
@@ -52,10 +61,12 @@ export type CaptionRoutesOptions = {
    * location is hidden; undefined when there is no such select.
    */
   capture: (selectId: string) => PublishedCapture | undefined;
+  /** As `captures.privatePlaces` gives them. */
+  privatePlaces: (selectId: string) => Point[] | undefined;
 };
 
 /** The Captions screen's templates and hashtag sets, their preview, and each select's own caption. */
-export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoutesOptions) {
+export function captionRoutes({ store, coordinateFormat, capture, privatePlaces }: CaptionRoutesOptions) {
   const captionFor = (selectId: string, data: PublishedCapture) => {
     const own = store.override(selectId);
     const fromTemplate = buildCaption({
@@ -71,7 +82,20 @@ export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoute
       override: own,
       hashtagSet: fromTemplate.hashtagSet ?? undefined,
     });
-    return { own, caption, fromTemplate, limits: CAPTION_LIMITS, check: checkCaption(caption) };
+    const places = privatePlaces(selectId);
+    return {
+      own,
+      caption,
+      fromTemplate,
+      limits: CAPTION_LIMITS,
+      check: checkCaption(caption),
+      location: {
+        published: places === undefined,
+        /** What stops the saved text being posted as the location is now. */
+        problems: locationProblems(own, store.savedPublished(selectId), places),
+        checkAgain: CHECK_AGAIN,
+      },
+    };
   };
 
   return new Elysia()
@@ -141,8 +165,10 @@ export function captionRoutes({ store, coordinateFormat, capture }: CaptionRoute
         // Only what this request writes is measured: text from the template is not the writer's
         // to fix here, and must not stop an own text being saved or cleared.
         const check = checkCaption({ caption: own.caption ?? "", altText: own.altText ?? "" });
-        if (check.problems.length > 0) return status(422, { problems: check.problems });
-        store.setOverride(params.id, own);
+        const places = privatePlaces(params.id);
+        const problems = [...printedProblems(own, places), ...check.problems];
+        if (problems.length > 0) return status(422, { problems });
+        store.setOverride(params.id, own, places === undefined || body.locationPublished !== false);
         return captionFor(params.id, data);
       },
       { body: overrideSchema },

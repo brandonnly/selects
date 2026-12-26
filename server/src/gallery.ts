@@ -132,6 +132,7 @@ type Listed = Row & {
   alt_text: string;
   withheld_caption: string | null;
   withheld_alt_text: string | null;
+  own_text_checked: number | null;
   capture: string;
   permalink: string | null;
   published_at: number | null;
@@ -351,8 +352,8 @@ export function createGallery(options: GalleryOptions) {
   function build(base: string): { body: string; hash: string } {
     const rows = db
       .query<Listed, [InstagramMode]>(
-        `SELECT g.*, p.caption, p.alt_text, p.withheld_caption, p.withheld_alt_text, p.capture,
-                p.permalink, p.published_at, p.created_at
+        `SELECT g.*, p.caption, p.alt_text, p.withheld_caption, p.withheld_alt_text,
+                p.own_text_checked, p.capture, p.permalink, p.published_at, p.created_at
            FROM gallery_posts g JOIN posts p ON p.id = g.post_id
           WHERE g.mode = ? AND g.state = 'written'
           ORDER BY COALESCE(p.published_at, p.created_at) DESC, g.post_id`,
@@ -396,12 +397,20 @@ export function createGallery(options: GalleryOptions) {
     const hidden = withheld(sent, row.post_id, currentZones);
     const latitude = sent?.latitude ?? null;
     const longitude = sent?.longitude ?? null;
+    const located = latitude !== null && longitude !== null;
+    // Sent with no location, text written by hand is listed only when the post recorded that its
+    // owner had checked it. An older version sent it unchecked, and what the select says now never
+    // brings it back: nothing tells what it gives away.
+    const listed = (text: string, withheldText: string | null) =>
+      hidden || (!located && text !== withheldText && row.own_text_checked !== 1)
+        ? (withheldText ?? "")
+        : text;
     return {
       id: row.post_id,
       postedAt: new Date(row.published_at ?? row.created_at).toISOString(),
       permalink: row.permalink,
-      caption: hidden ? (row.withheld_caption ?? "") : row.caption,
-      altText: hidden ? (row.withheld_alt_text ?? "") : row.alt_text,
+      caption: listed(row.caption, row.withheld_caption),
+      altText: listed(row.alt_text, row.withheld_alt_text),
       images: {
         clean: {
           url: `${base}${row.image_key ?? ""}`,

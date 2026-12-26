@@ -343,6 +343,7 @@ function createRoutes(
         store: captionStore,
         coordinateFormat: () => settings.frame().coordinateFormat,
         capture: (id) => captures.published(id),
+        privatePlaces: (id) => captures.privatePlaces(id),
       }),
     )
     .use(publishRoutes({ publisher, account, settings, bucket, instagram: config.instagram }))

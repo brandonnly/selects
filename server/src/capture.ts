@@ -181,6 +181,20 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
       return select === undefined ? undefined : view(select);
     },
 
+    /**
+     * Every place known for a select whose location is not published: the file's and the edited one.
+     * Undefined when it is published, and empty when it has no coordinates. Never for publishing.
+     */
+    privatePlaces(id: string): Point[] | undefined {
+      const select = library.get(id);
+      if (select === undefined) return undefined;
+      const { file, edited, published } = view(select);
+      if (published.latitude !== null && published.longitude !== null) return undefined;
+      return [file, edited].flatMap(({ latitude, longitude }) =>
+        latitude === null || longitude === null ? [] : [{ latitude, longitude }],
+      );
+    },
+
     /** Replaces a select's edits and location switch. Undefined when there is no such select. */
     save(id: string, change: { edits: CaptureEdits; locationHidden: boolean }): CaptureView | undefined {
       const select = library.get(id);

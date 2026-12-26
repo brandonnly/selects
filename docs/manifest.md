@@ -112,6 +112,14 @@ and alt text become the ones Selects built, when it was posted, from the same te
 hashtags without the coordinates. A caption or alt text written by hand for the select cannot be
 cleaned of coordinates safely, so it is listed as an empty string.
 
+A post sent with no published location lists text written by hand only when the post recorded that
+its owner had checked it with the location not published
+([ADR 0017](adr/0017-own-text-and-location.md)). Older versions sent such text unchecked and
+recorded nothing: it is listed as an empty string, and stays so whatever is done to the select later,
+showing its location, moving it or deleting it included. This includes text for a select that never
+had a location, as that is not known either, and any text of a post under way since before gallery
+output existed, as nothing says whether it was written by hand.
+
 The rewrite happens on the next run of the gallery's timer, every 30 seconds, while the bucket
 accepts writes. It does not happen while Selects is stopped, or while it runs in the other mode
 (fake or live) from the one the post was made in. Copies a reader or cache took before then are

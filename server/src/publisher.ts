@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { type Bucket, BucketError } from "./bucket";
 import type { CaptionStore } from "./caption-store";
-import { buildCaption, checkCaption, type LimitCheck } from "./captions";
+import { buildCaption, checkCaption, type LimitCheck, locationProblems } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
@@ -184,6 +184,8 @@ type PostRow = {
   /** The caption and alt text as they read with the location withheld. Null before version 8. */
   withheld_caption: string | null;
   withheld_alt_text: string | null;
+  /** See `Content.ownTextChecked`. Null before version 10. */
+  own_text_checked: number | null;
   hashtag_set: string | null;
   /** The published capture data the post was built from, as JSON: one per select. */
   capture: string;
@@ -237,6 +239,9 @@ type Content = {
   withheldCaption: string;
   withheldAltText: string;
   hashtagSet: string | null;
+  /** Text written by hand was saved with its owner knowing that the location is not published. */
+  ownTextChecked: boolean;
+  /** Its limits, and text written by hand that may give a location not published: neither is sent. */
   check: LimitCheck;
 };
 
@@ -246,8 +251,8 @@ type Content = {
  *
  * Each attempt renders the frame from `captures.published`, uploads it under a random key,
  * creates an Instagram container from its URL, waits for it to finish and publishes it. The
- * capture data is taken again before the upload and before the publish call; when it has
- * changed (a privacy zone added, a location hidden) the frame and caption are built again.
+ * capture data is taken again right before the upload, after it and before the publish call; when
+ * it has changed (a privacy zone added, a location hidden) the frame and caption are built again.
  *
  * A post is never published twice: the container ID is recorded before Instagram is asked to
  * publish it, Instagram publishes a container once, and an attempt that finds a container that
@@ -389,6 +394,9 @@ export function createPublisher(options: PublisherOptions) {
       ...input,
       override: undefined,
     });
+    const check = checkCaption(caption);
+    const savedPublished = captionStore.savedPublished(firstId);
+    const places = captures.privatePlaces(firstId);
     return {
       sources,
       fingerprint: JSON.stringify(sources.map((source) => source.capture)),
@@ -397,7 +405,11 @@ export function createPublisher(options: PublisherOptions) {
       withheldCaption: (override?.caption ?? null) === null ? withheld.caption : "",
       withheldAltText: (override?.altText ?? null) === null ? withheld.altText : "",
       hashtagSet: caption.hashtagSet,
-      check: checkCaption(caption),
+      ownTextChecked: places !== undefined && !savedPublished,
+      check: {
+        ...check,
+        problems: [...locationProblems(override, savedPublished, places), ...check.problems],
+      },
     };
   }
 
@@ -474,8 +486,8 @@ export function createPublisher(options: PublisherOptions) {
   function insertPost(id: string, selectIds: string[], content: Content, extra: Partial<PostRow>) {
     db.query(
       `INSERT INTO posts (id, state, mode, account_id, confirmed, caption, alt_text, withheld_caption,
-         withheld_alt_text, hashtag_set, capture, report, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         withheld_alt_text, own_text_checked, hashtag_set, capture, report, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       extra.state ?? "publishing",
@@ -486,6 +498,7 @@ export function createPublisher(options: PublisherOptions) {
       content.altText,
       content.withheldCaption,
       content.withheldAltText,
+      content.ownTextChecked ? 1 : 0,
       content.hashtagSet,
       content.fingerprint,
       extra.report ?? null,
@@ -702,9 +715,13 @@ export function createPublisher(options: PublisherOptions) {
         // Unchanged: publishing the same container again is safe, as Instagram publishes it once.
         if (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === post.capture &&
+          now.caption === post.caption &&
+          now.altText === post.alt_text &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         ) {
+          update({ own_text_checked: now.ownTextChecked ? 1 : 0 });
           return publishContainer(post.container_id);
         }
         if (clock.now() - post.publish_requested_at < PUBLISH_SETTLE_MS) {
@@ -733,6 +750,7 @@ export function createPublisher(options: PublisherOptions) {
         alt_text: content.altText,
         withheld_caption: content.withheldCaption,
         withheld_alt_text: content.withheldAltText,
+        own_text_checked: content.ownTextChecked ? 1 : 0,
         capture: content.fingerprint,
       });
       if (content.check.problems.length > 0) {
@@ -744,15 +762,17 @@ export function createPublisher(options: PublisherOptions) {
         const now = build(selectIds, post.hashtag_set);
         return (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === content.fingerprint &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         );
       };
 
       const jpeg = await render(content);
-      // Taken again before the upload: a privacy zone may have been added while it rendered.
-      if (!unchanged()) continue;
       await dropObject(post.id);
+      // Taken again right before the upload: a privacy zone may have been added while the frame
+      // rendered, or while an earlier one was being deleted.
+      if (!unchanged()) continue;
       const key = bucket.newKey();
       update({ object_key: key });
       await bucket.put(key, jpeg, async () => {
@@ -767,6 +787,11 @@ export function createPublisher(options: PublisherOptions) {
         undeleted.say();
       });
 
+      // And after it, which can take a while: Instagram is not given what may no longer be shown.
+      if (!unchanged()) {
+        await dropObject(post.id);
+        continue;
+      }
       const containerId = await api.createContainer(token, userId, {
         imageUrl: bucket.urlFor(key),
         caption: content.caption,

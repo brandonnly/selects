@@ -47,3 +47,27 @@ describe("migration 6", () => {
     db.close();
   });
 });
+
+describe("migration 10", () => {
+  test("counts text written before as saved while the location was published, and posts as unchecked", () => {
+    const before = openDatabase(dir, migrations.slice(0, 9));
+    before.run(
+      `INSERT INTO selects (id, file_name, source, format, bytes, width, height, added_at)
+       VALUES ('s1', 'a.jpg', 'upload', 'jpeg', 1, 1, 1, '2026-11-13T09:00:00Z')`,
+    );
+    before.run("INSERT INTO select_captions (select_id, caption) VALUES ('s1', 'Low tide.')");
+    before.run(
+      `INSERT INTO posts (id, state, caption, alt_text, capture, attempts, created_at)
+       VALUES ('p1', 'published', 'c', 'a', '[]', 1, 5)`,
+    );
+    before.close();
+
+    const db = openDatabase(dir, migrations);
+
+    expect(db.query("SELECT caption, saved_published FROM select_captions").all()).toEqual([
+      { caption: "Low tide.", saved_published: 1 },
+    ]);
+    expect(db.query("SELECT own_text_checked FROM posts").all()).toEqual([{ own_text_checked: null }]);
+    db.close();
+  });
+});

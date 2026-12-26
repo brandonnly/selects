@@ -1,5 +1,6 @@
 import type { PublishedCapture } from "./capture";
-import { FRAME_FIELDS, type FrameField, type FrameSettings, fieldValues } from "./frame";
+import { FRAME_FIELDS, type FrameField, type FrameSettings, fieldValues, printedCoordinates } from "./frame";
+import type { Point } from "./zones";
 
 /** A named list of hashtags. One set is chosen at random for each post. */
 export type HashtagSet = { name: string; tags: string[] };
@@ -90,6 +91,42 @@ type Counts = Omit<LimitCheck, "warnings" | "problems">;
 /** Measures one caption and alt text against Instagram's limits. */
 export function checkCaption({ caption, altText }: { caption: string; altText: string }): LimitCheck {
   return judge(count(caption, altText), "is");
+}
+
+/** Why text saved while a select's location was published stops a post once it is not. */
+export const CHECK_AGAIN =
+  "The caption or alt text written for this photo was last saved while its location was showing, or before Selects kept track. Check that it doesn't give the place away, then save it again on the photo's Caption tab.";
+
+/**
+ * Text written for a select that gives its coordinates as Selects prints them, while its location is
+ * not published: refused even once its owner has checked it. `places` is what
+ * `captures.privatePlaces` gives; undefined, for a published location, lets any text through.
+ */
+export function printedProblems(own: CaptionOverride, places: readonly Point[] | undefined): string[] {
+  const printed = (places ?? []).flatMap(printedCoordinates);
+  return [
+    { what: "caption", text: own.caption },
+    { what: "alt text", text: own.altText },
+  ]
+    .filter(({ text }) => printed.some((coordinates) => text?.includes(coordinates)))
+    .map(
+      ({ what }) =>
+        `The ${what} written for this photo has its coordinates, and its location isn't published. Take them out, or use the template.`,
+    );
+}
+
+/**
+ * What keeps text written for a select from being posted while its location is not published. The
+ * text is refused, never changed: when it was saved is known, and what it gives away is not.
+ */
+export function locationProblems(
+  own: CaptionOverride,
+  savedPublished: boolean,
+  places: readonly Point[] | undefined,
+): string[] {
+  const printed = printedProblems(own, places);
+  if (places === undefined || printed.length > 0) return printed;
+  return savedPublished && (own.caption !== null || own.altText !== null) ? [CHECK_AGAIN] : [];
 }
 
 /**
