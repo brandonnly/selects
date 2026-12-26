@@ -116,7 +116,8 @@ A post sent with no published location lists text written by hand only when the 
 its owner had checked it with the location not published. Older versions sent such text unchecked and
 recorded nothing: it is listed as an empty string, and stays so whatever is done to the select later,
 showing its location, moving it or deleting it included. This includes text for a select that never
-had a location, as that is not known either.
+had a location, as that is not known either, and any text of a post under way since before gallery
+output existed, as nothing says whether it was written by hand.
 
 The rewrite happens on the next run of the gallery's timer, every 30 seconds, while the bucket
 accepts writes. It does not happen while Selects is stopped, or while it runs in the other mode

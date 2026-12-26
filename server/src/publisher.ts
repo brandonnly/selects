@@ -251,8 +251,8 @@ type Content = {
  *
  * Each attempt renders the frame from `captures.published`, uploads it under a random key,
  * creates an Instagram container from its URL, waits for it to finish and publishes it. The
- * capture data is taken again before the upload and before the publish call; when it has
- * changed (a privacy zone added, a location hidden) the frame and caption are built again.
+ * capture data is taken again right before the upload, after it and before the publish call; when
+ * it has changed (a privacy zone added, a location hidden) the frame and caption are built again.
  *
  * A post is never published twice: the container ID is recorded before Instagram is asked to
  * publish it, Instagram publishes a container once, and an attempt that finds a container that

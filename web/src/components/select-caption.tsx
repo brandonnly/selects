@@ -3,6 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn, useSettled } from "@/lib/autosave";
+import {
+  type OwnText as Draft,
+  isSaved,
+  locationProblems,
+  mayDateFromPublished,
+  normal,
+} from "@/lib/own-text";
 
 /** How long writing must pause before it is measured against Instagram's limits. */
 const SETTLE_MS = 300;
@@ -16,8 +23,6 @@ type Loaded = {
   limits: { characters: number; hashtags: number; mentions: number; altTextCharacters: number };
   location: { published: boolean; problems: string[]; checkAgain: string };
 };
-
-type Draft = { caption: string | null; altText: string | null };
 
 /**
  * A select's caption and alt text: the templates' unless one is written for it here. What is
@@ -39,26 +44,41 @@ export function SelectCaption({
     { state: "idle" | "saving" | "saved" } | { state: "failed"; problems: string[] }
   >({ state: "idle" });
   const [check, setCheck] = useState<LimitCheck | undefined>();
-  /** Something was written here while the location was published, so it may give it. */
-  const [writtenPublished, setWrittenPublished] = useState(false);
+  /** What is in the editor may date from when the location was published, so it may give it. */
+  const [mayDate, setMayDate] = useState(false);
   /** A save is on its way: the next waits for it, so two never cross. */
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
+  const latestDraft = useRef(draft);
   const first = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh is the signal to load again.
+  /** Counts loads and saves: only the latest one's answer is shown, and any other loads again. */
+  const turn = useRef(0);
+  const [reload, setReload] = useState(0);
+  const wasPublished = useRef<boolean>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh and reload are the signals to load again.
   useEffect(() => {
     let live = true;
+    const mine = ++turn.current;
     api
       .selects({ id: selectId })
       .caption.get()
       .then(({ data, error }) => {
         if (!live) return;
+        if (mine !== turn.current) {
+          setReload((n) => n + 1);
+          return;
+        }
         if (data) {
           setLoaded(data);
           // What is being written stays when only the capture data changed.
+          const text = first.current ? data.own : latestDraft.current;
           if (first.current) setDraft(data.own);
           first.current = false;
+          setMayDate((before) => mayDateFromPublished(before, text, data));
+          // What was said of a save was said of the location as it was.
+          if (wasPublished.current !== data.location.published) setState({ state: "idle" });
+          wasPublished.current = data.location.published;
         }
         setLoadError(error !== null);
       })
@@ -68,9 +88,7 @@ export function SelectCaption({
     return () => {
       live = false;
     };
-  }, [selectId, refresh]);
-
-  const latestDraft = useRef(draft);
+  }, [selectId, refresh, reload]);
 
   // Measures what is being written, so a warning shows before a limit is reached.
   const settled = useSettled(draft, SETTLE_MS);
@@ -93,7 +111,7 @@ export function SelectCaption({
   if (loadError) return <p className="text-sm text-destructive">Couldn't load the caption.</p>;
   if (loaded === undefined) return null;
 
-  const changed = JSON.stringify(normal(draft)) !== JSON.stringify(loaded.own);
+  const changed = !isSaved(draft, loaded);
   // Only what is written here can stop a save: text from the template is not this editor's to fix.
   const { limits } = loaded;
   const blocked =
@@ -104,35 +122,31 @@ export function SelectCaption({
         check.mentions > limits.mentions)) ||
       (draft.altText !== null && check.altTextCharacters > limits.altTextCharacters));
 
-  // Text that may date from when the location was published is checked by its owner: saving it with
-  // this on screen is what tells the server they did.
   const { location } = loaded;
-  const { caption: ownCaption, altText: ownAltText } = normal(draft);
-  const mayGiveLocation =
-    !location.published &&
-    (ownCaption !== null || ownAltText !== null) &&
-    (writtenPublished || location.problems.length > 0);
-  const locationProblems = !changed && location.problems.length > 0 ? location.problems : [];
-  if (mayGiveLocation && locationProblems.length === 0) locationProblems.push(location.checkAgain);
-  const unchecked = locationProblems.includes(location.checkAgain);
+  const toCheck = locationProblems(draft, loaded, mayDate);
 
   latestDraft.current = draft;
   const save = async () => {
     setBusy(true);
     setState({ state: "saving" });
     const sent = draft;
+    const mine = ++turn.current;
     try {
       const { data, error } = await api.selects({ id: selectId }).caption.put({
         ...normal(sent),
         locationPublished: location.published,
       });
       if (data) {
-        setLoaded(data);
+        const latest = mine === turn.current;
+        if (latest) {
+          setLoaded(data);
+          wasPublished.current = data.location.published;
+        } else setReload((n) => n + 1);
         // Words typed while the save was on its way stay; they are simply not saved yet.
         if (latestDraft.current === sent) {
           setDraft(data.own);
-          setWrittenPublished(false);
-          setState({ state: "saved" });
+          if (latest) setMayDate((before) => mayDateFromPublished(before, data.own, data));
+          setState({ state: latest ? "saved" : "idle" });
         } else {
           setState({ state: "idle" });
         }
@@ -164,7 +178,7 @@ export function SelectCaption({
         }
         onChange={(caption) => {
           setDraft((current) => ({ ...current, caption }));
-          if (location.published) setWrittenPublished(true);
+          if (location.published) setMayDate(true);
           setState({ state: "idle" });
         }}
       />
@@ -175,11 +189,11 @@ export function SelectCaption({
         rows={3}
         onChange={(altText) => {
           setDraft((current) => ({ ...current, altText }));
-          if (location.published) setWrittenPublished(true);
+          if (location.published) setMayDate(true);
           setState({ state: "idle" });
         }}
       />
-      {locationProblems.map((problem) => (
+      {toCheck.map((problem) => (
         <p key={problem} className="text-sm text-destructive">
           {problem}
         </p>
@@ -204,7 +218,10 @@ export function SelectCaption({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save} disabled={!(changed || unchecked) || blocked || busy}>
+        <Button
+          onClick={save}
+          disabled={!(changed || toCheck.includes(location.checkAgain)) || blocked || busy}
+        >
           {busy ? "Saving…" : "Save caption"}
         </Button>
         <p role="status" className="text-sm text-muted-foreground">
@@ -218,12 +235,6 @@ export function SelectCaption({
       </div>
     </section>
   );
-}
-
-/** Text written for the select, with spaces trimmed; blank text takes the template. */
-function normal(draft: Draft): Draft {
-  const tidy = (text: string | null) => (text === null || text.trim() === "" ? null : text.trim());
-  return { caption: tidy(draft.caption), altText: tidy(draft.altText) };
 }
 
 /** The template's text, or the select's own in a box to edit, with a switch between them. */

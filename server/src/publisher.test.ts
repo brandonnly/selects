@@ -1010,7 +1010,69 @@ describe("location privacy while publishing", () => {
       expect(instagram.media).toHaveLength(0);
     });
 
-    /** Runs `during` once, as the first request of its kind is under way. */
+    const checkedOf = (postId: string) =>
+      db
+        .query<{ n: number | null }, [string]>("SELECT own_text_checked AS n FROM posts WHERE id = ?")
+        .get(postId)?.n;
+
+    test("is recorded as checked when its owner saves it again before a retry", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(checkedOf(post.id)).toBe(0);
+      hide(parts, id);
+      confirm(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.state).toBe("published");
+      expect(checkedOf(post.id)).toBe(1);
+    });
+
+    /** A post whose container is finished and asked for once, as an older version left it. */
+    async function leftFinished(parts: Parts, id: string) {
+      instagram.fail("publish", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      db.query("UPDATE posts SET own_text_checked = NULL, confirmed = NULL WHERE id = ?").run(post.id);
+      return post.id;
+    }
+
+    test("is recorded as checked when a finished container with it is published", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      write(parts, id, "Low tide.");
+      confirm(parts, id);
+      const post = await leftFinished(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post)?.state).toBe("published");
+      expect(instagram.containers()).toHaveLength(1);
+      expect(checkedOf(post)).toBe(1);
+    });
+
+    test("is never published by a finished container that has other text", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      write(parts, id, "Low tide, 20, 120");
+      confirm(parts, id);
+      const post = await leftFinished(parts, id);
+      write(parts, id, "Low tide.");
+      confirm(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+      await after(parts.publisher, 11 * MINUTE);
+
+      expect(parts.publisher.post(post)?.state).toBe("published");
+      expect(instagram.media.map(({ caption }) => caption)).toEqual(["Low tide."]);
+    });
+
+    /** Parts, and a way to hide the location (or do `what`) at one moment of the next attempt. */
     const withHidingDuring = async (moment: "upload" | "processing" | "deletion") => {
       let act = () => {};
       const once = () => {
@@ -1041,7 +1103,13 @@ describe("location privacy while publishing", () => {
       await connect(parts.account);
       const id = await addSelect("portrait");
       write(parts, id, "Low tide.");
-      return { parts, id, arm: () => (act = () => hide(parts, id)) };
+      return {
+        parts,
+        id,
+        arm: (what: () => unknown = () => hide(parts, id)) => {
+          act = () => void what();
+        },
+      };
     };
 
     test("never reaches Instagram when its location is hidden during the upload", async () => {
@@ -1051,6 +1119,16 @@ describe("location privacy while publishing", () => {
       expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
       expect(instagram.containers()).toHaveLength(0);
       expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test("never reaches Instagram when an editor that was not told saves it again during the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("upload");
+      hide(parts, id);
+      confirm(parts, id);
+      arm(() => write(parts, id, "Low tide."));
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.containers()).toHaveLength(0);
     });
 
     test("is not published when its location is hidden after the upload", async () => {

@@ -43,7 +43,8 @@ so a coordinate or file name in it is published for good.
   image (it prints them; it is deleted through the cleanup record, never rendered again), and
   the caption and alt text stored for that case. Text cut from a caption could leave
   coordinates in a form no rule foresaw, so none is cut: a caption or alt text written by hand
-  for the select is listed as empty. Other capture data stays as it was posted. This reaches
+  for the select is listed as empty. So is one on a post sent with no location, unless the post
+  recorded that its owner had checked it ([ADR 0006](0006-publishing-safety.md)). Other capture data stays as it was posted. This reaches
   the manifest on the next run of the gallery's timer while the bucket answers; not while
   Selects is stopped, or running in the other mode.
 - **The switch.** Off by default, and available only with a public base URL, which the URLs in
