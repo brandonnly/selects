@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { openDatabase } from "./db";
 import { type FixtureName, generateFixtures } from "./fixtures";
+import { createLibrary } from "./library";
 import { migrations } from "./migrations";
 
 let fixtureDir: string;
@@ -20,7 +21,12 @@ afterAll(() => rmSync(fixtureDir, { recursive: true, force: true }));
 let dataDir: string;
 let db: Database;
 const appFor = () =>
-  createApp({ config: loadConfig({ DATA_DIR: dataDir }), db, webDir: join(dataDir, "no-ui") });
+  createApp({
+    config: loadConfig({ DATA_DIR: dataDir }),
+    db,
+    webDir: join(dataDir, "no-ui"),
+    inboxSettleMs: 0,
+  });
 let app: ReturnType<typeof createApp>;
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "selects-capture-api-"));
@@ -439,19 +445,151 @@ describe("a select's location", () => {
     expect(await frame(other)).toEqual(otherFrame);
   });
 
-  test("stays hidden on a re-export of a select whose location is hidden", async () => {
-    const id = await addSelect("portrait");
-    await putCapture(id, { edits: {}, locationHidden: true });
-    const held = await request(`/api/uploads?name=${basename(fixtures.portraitReexport)}`, {
-      method: "POST",
-      headers: { "content-type": "application/octet-stream" },
-      body: readFileSync(fixtures.portraitReexport),
+  describe("on a re-export added anyway", () => {
+    const hide = (id: string) => putCapture(id, { edits: {}, locationHidden: true });
+    const show = (id: string) => putCapture(id, { edits: {}, locationHidden: false });
+    const remove = async (id: string) => {
+      expect((await request(`/api/selects/${id}`, { method: "DELETE" })).status).toBe(204);
+    };
+    const holdUpload = async (): Promise<string> => {
+      const held = await request(`/api/uploads?name=${basename(fixtures.portraitReexport)}`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: readFileSync(fixtures.portraitReexport),
+      });
+      expect(held.status).toBe(202);
+      return (await json(held)).rejection.id;
+    };
+    const holdFromInbox = async (): Promise<string> => {
+      const inbox = join(dataDir, "inbox");
+      mkdirSync(inbox, { recursive: true });
+      copyFileSync(fixtures.portraitReexport, join(inbox, basename(fixtures.portraitReexport)));
+      const scanned = await json(await request("/api/inbox/scan", { method: "POST" }));
+      expect(scanned).toEqual({ added: 0, rejected: 1 });
+      return (await json(await request("/api/rejections")))[0].id;
+    };
+    const accept = async (rejection: string): Promise<string> => {
+      const accepted = await request(`/api/rejections/${rejection}/accept`, { method: "POST" });
+      expect(accepted.status).toBe(201);
+      return (await json(accepted)).select.id;
+    };
+    const expectHidden = async (id: string) => {
+      const body = await capture(id);
+      expect(body.file).toMatchObject({ latitude: 10.5, longitude: -40.25 });
+      expect(body.locationHidden).toBe(true);
+      expect(body.withheld).toBe("hidden");
+      expect(body.published).toMatchObject({ latitude: null, longitude: null });
+    };
+    const expectShown = async (id: string) => {
+      const body = await capture(id);
+      expect(body.locationHidden).toBe(false);
+      expect(body.published).toMatchObject({ latitude: 10.5, longitude: -40.25 });
+    };
+
+    for (const [route, hold] of [
+      ["an upload", holdUpload],
+      ["the inbox", holdFromInbox],
+    ] as const) {
+      test(`stays hidden when the first photo's is, from ${route}`, async () => {
+        const first = await addSelect("portrait");
+        await hide(first);
+
+        await expectHidden(await accept(await hold()));
+      });
+
+      test(`stays hidden when the first photo is deleted while it is held, from ${route}`, async () => {
+        const first = await addSelect("portrait");
+        await hide(first);
+        const held = await hold();
+        await remove(first);
+
+        await expectHidden(await accept(held));
+      });
+
+      test(`stays hidden when it arrives after the first photo is deleted, from ${route}`, async () => {
+        const first = await addSelect("portrait");
+        await hide(first);
+        await remove(first);
+
+        await expectHidden(await accept(await hold()));
+      });
+    }
+
+    test("stays hidden when the first photo is deleted while it is being added", async () => {
+      const first = await addSelect("portrait");
+      await hide(first);
+      const held = await holdUpload();
+
+      const accepting = accept(held);
+      await remove(first);
+      expect(await json(await request("/api/selects"))).toEqual([]);
+
+      await expectHidden(await accepting);
     });
-    const rejection = (await json(held)).rejection.id as string;
 
-    const accepted = await json(await request(`/api/rejections/${rejection}/accept`, { method: "POST" }));
+    test("is hidden by the commit that adds it, with nothing left to do after", async () => {
+      const first = await addSelect("portrait");
+      await hide(first);
+      const held = await holdUpload();
 
-    expect((await capture(accepted.select.id)).withheld).toBe("hidden");
+      const added = await createLibrary({ db, dataDir }).acceptRejection(held);
+
+      if (added.status !== "added") throw new Error(`The re-export was not added (${added.status})`);
+      await expectHidden(added.select.id);
+    });
+
+    test("stays hidden when the first photo is hidden only after it is held", async () => {
+      const first = await addSelect("portrait");
+      const held = await holdUpload();
+      await hide(first);
+      await remove(first);
+
+      await expectHidden(await accept(held));
+    });
+
+    test("is hidden when an older version deleted the first photo and kept nothing about it", async () => {
+      const first = await addSelect("portrait");
+      const held = await holdUpload();
+      db.query("DELETE FROM selects WHERE id = ?").run(first);
+
+      await expectHidden(await accept(held));
+    });
+
+    test("is hidden when the held file no longer matches any photo", async () => {
+      const first = await addSelect("portrait");
+      await hide(first);
+      const held = await holdFromInbox();
+      const { stored_path } = db
+        .query<{ stored_path: string }, [string]>("SELECT stored_path FROM rejections WHERE id = ?")
+        .get(held) as { stored_path: string };
+      copyFileSync(fixtures.landscape, stored_path);
+
+      expect((await capture(await accept(held))).withheld).toBe("hidden");
+    });
+
+    test("is shown when the first photo's is", async () => {
+      await addSelect("portrait");
+
+      await expectShown(await accept(await holdUpload()));
+    });
+
+    test("is shown when the first photo was deleted with its location shown", async () => {
+      const first = await addSelect("portrait");
+      const held = await holdUpload();
+      await remove(first);
+
+      await expectShown(await accept(held));
+    });
+
+    test("is shown when the first photo was shown again before it was deleted", async () => {
+      const first = await addSelect("portrait");
+      await hide(first);
+      const held = await holdUpload();
+      await show(first);
+      await remove(first);
+
+      await expectShown(await accept(held));
+    });
   });
 
   test("can be shown again once hidden", async () => {

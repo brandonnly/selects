@@ -65,7 +65,10 @@ export type IngestOptions = {
   fileName: string;
   source: Source;
   alreadyPosted?: boolean;
-  /** Adds a likely re-export instead of refusing it. Byte-identical files are always refused. */
+  /**
+   * Adds a likely re-export instead of refusing it, with its location hidden when the first
+   * photo's is or was. Byte-identical files are always refused.
+   */
   allowReexport?: boolean;
 };
 
@@ -186,15 +189,22 @@ export function createLibrary({
     return found === null ? undefined : { fileName: found.file_name, selectId: found.select_id };
   }
 
-  function findReexport(photo: Photo): Match | undefined {
+  /**
+   * The photo this looks like a re-export of, with whether its location is hidden, or was when it
+   * was deleted. Hidden when not known.
+   */
+  function findReexport(photo: Photo): (Match & { locationHidden: boolean }) | undefined {
     if (photo.capturedAt === null) return undefined;
     const candidates = db
-      .query<{ phash: string; file_name: string; select_id: string | null }, [string]>(
-        "SELECT phash, file_name, select_id FROM fingerprints WHERE captured_at = ? ORDER BY added_at",
+      .query<{ phash: string; file_name: string; select_id: string | null; hidden: 0 | 1 | null }, [string]>(
+        `SELECT phash, file_name, select_id, CASE WHEN select_id IS NULL THEN location_hidden
+           ELSE EXISTS (SELECT 1 FROM hidden_locations WHERE hidden_locations.select_id = fingerprints.select_id)
+         END AS hidden FROM fingerprints WHERE captured_at = ? ORDER BY added_at`,
       )
       .all(photo.capturedAt);
     const found = candidates.find((c) => hashDistance(c.phash, photo.phash) <= REEXPORT_DISTANCE);
-    return found === undefined ? undefined : { fileName: found.file_name, selectId: found.select_id };
+    if (found === undefined) return undefined;
+    return { fileName: found.file_name, selectId: found.select_id, locationHidden: found.hidden !== 0 };
   }
 
   /**
@@ -234,6 +244,7 @@ export function createLibrary({
         throw new Error("The file changed while it was being read");
       }
       db.transaction(() => {
+        const hidden = options.allowReexport === true && findReexport(photo)?.locationHidden !== false;
         db.query(
           `INSERT INTO selects (id, file_name, source, format, bytes, width, height, camera, lens,
              focal_length, exposure_time, f_number, iso, latitude, longitude, captured_at,
@@ -263,6 +274,7 @@ export function createLibrary({
           `INSERT INTO fingerprints (sha256, phash, captured_at, file_name, select_id, added_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
         ).run(photo.sha256, photo.phash, photo.capturedAt, options.fileName, id, addedAt);
+        if (hidden) db.query("INSERT INTO hidden_locations (select_id) VALUES (?)").run(id);
       })();
     } catch (error) {
       rmSync(original, { force: true });
@@ -468,11 +480,20 @@ export function createLibrary({
       return selectRow(id) === null ? undefined : thumbnailPath(id);
     },
 
-    /** Deletes a select and its files. Its fingerprint stays, so the file stays blocked. */
+    /**
+     * Deletes a select and its files. Its fingerprint stays, so the file stays blocked, and keeps
+     * whether its location was hidden, for a re-export of it.
+     */
     remove(id: string): boolean {
       const found = selectRow(id);
       if (found === null) return false;
-      db.query("DELETE FROM selects WHERE id = ?").run(id);
+      db.transaction(() => {
+        db.query(
+          `UPDATE fingerprints SET location_hidden = EXISTS (SELECT 1 FROM hidden_locations WHERE select_id = ?1)
+           WHERE select_id = ?1`,
+        ).run(id);
+        db.query("DELETE FROM selects WHERE id = ?").run(id);
+      })();
       rmSync(originalPath(found), { force: true });
       rmSync(thumbnailPath(id), { force: true });
       return true;
@@ -484,11 +505,6 @@ export function createLibrary({
         .query<RejectionRow, []>("SELECT * FROM rejections ORDER BY rejected_at DESC, rowid DESC")
         .all()
         .map(toRejection);
-    },
-
-    /** The select a rejection was matched to, when it still exists. */
-    rejectionMatch(id: string): string | null {
-      return rejectionRow(id)?.matched_select_id ?? null;
     },
 
     /** Adds a held likely re-export anyway. */

@@ -315,4 +315,9 @@ export const migrations: readonly Migration[] = [
   -- Posts that failed before this was kept count from when they were made.
   INSERT INTO post_failures (post_id, failed_at) SELECT id, created_at FROM posts WHERE state = 'failed';
   `,
+  // 10: whether a deleted select's location was hidden, so a re-export of it stays hidden. Null
+  // when not known: the select is still here, or was deleted before this was kept.
+  `
+  ALTER TABLE fingerprints ADD COLUMN location_hidden INTEGER CHECK (location_hidden IN (0, 1));
+  `,
 ];

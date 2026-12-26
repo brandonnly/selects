@@ -24,7 +24,9 @@ towards withholding.
   the file has none.
 - **A select with no coordinates after edits has none to publish.** Coordinates added by an
   edit are published like any others.
-- **A re-export added anyway inherits a hidden location** from the select it was matched to.
+- **A re-export added anyway inherits a hidden location** from the select it was matched to, also
+  when that select has been deleted. When nothing is known about the deleted select, the
+  re-export's location is hidden; its owner can show it again.
 - **A zone's radius is typed in metres as digits only**, so "1,000" is refused and never read
   as one metre. Typing a zone's coordinates never zooms the map to them.
 - **Maps load OpenStreetMap tiles from the browser** ([ADR 0002](0002-stack.md)), so
