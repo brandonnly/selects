@@ -49,8 +49,32 @@ describe("migration 6", () => {
 });
 
 describe("migration 10", () => {
-  test("keeps every fingerprint, not knowing whether a deleted select's location was hidden", () => {
+  test("counts text written before as saved while the location was published, and posts as unchecked", () => {
     const before = openDatabase(dir, migrations.slice(0, 9));
+    before.run(
+      `INSERT INTO selects (id, file_name, source, format, bytes, width, height, added_at)
+       VALUES ('s1', 'a.jpg', 'upload', 'jpeg', 1, 1, 1, '2026-11-13T09:00:00Z')`,
+    );
+    before.run("INSERT INTO select_captions (select_id, caption) VALUES ('s1', 'Low tide.')");
+    before.run(
+      `INSERT INTO posts (id, state, caption, alt_text, capture, attempts, created_at)
+       VALUES ('p1', 'published', 'c', 'a', '[]', 1, 5)`,
+    );
+    before.close();
+
+    const db = openDatabase(dir, migrations);
+
+    expect(db.query("SELECT caption, saved_published FROM select_captions").all()).toEqual([
+      { caption: "Low tide.", saved_published: 1 },
+    ]);
+    expect(db.query("SELECT own_text_checked FROM posts").all()).toEqual([{ own_text_checked: null }]);
+    db.close();
+  });
+});
+
+describe("migration 12", () => {
+  test("keeps every fingerprint, not knowing whether a deleted select's location was hidden", () => {
+    const before = openDatabase(dir, migrations.slice(0, 11));
     before.run(
       `INSERT INTO fingerprints (sha256, phash, captured_at, file_name, select_id, added_at)
        VALUES ('h1', 'p1', '2024-05-01T10:20:30', 'a.jpg', NULL, '2026-11-13T09:00:00Z')`,

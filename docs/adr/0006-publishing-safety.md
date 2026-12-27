@@ -41,10 +41,12 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   owner to say "It was posted" (with an optional link) or "It was not posted", which returns the
   select to the pool. A container Instagram shows unpublished ten minutes after the request
   also returns it.
-- **Privacy is checked three times per attempt.** The frame and caption are built from
-  `published(id)`, and the published capture data is taken again before the upload and before
-  the publish call. A change builds both again; a container made under the old rules is never
+- **Privacy is checked four times for each upload.** The frame and caption are built from
+  `published(id)`, and the published capture data is taken again right before the upload, after it
+  and before the publish call. A change builds both again; a container made under the old rules is never
   published, and its frame is deleted from the bucket.
+- **Text written by hand for a select stops a post** when it may give a location that is not
+  published: [ADR 0017](0017-own-text-and-location.md).
 - **The hashtag set is chosen once and stored with the post.**
 - **"Post now" confirms what it shows.** The POST carries the caption, alt text, dry run, mode,
   account and a fingerprint of the frame's inputs, and the server refuses it if any changed. A

@@ -315,7 +315,29 @@ export const migrations: readonly Migration[] = [
   -- Posts that failed before this was kept count from when they were made.
   INSERT INTO post_failures (post_id, failed_at) SELECT id, created_at FROM posts WHERE state = 'failed';
   `,
-  // 10: whether a deleted select's location was hidden, so a re-export of it stays hidden. Null
+  // 10: whether text written for a select may still give a location that is not published now.
+  // Self-contained, so it can take any position.
+  `
+  -- 1 when the text was last saved while the select's location was published, or its owner was not
+  -- told that it wasn't. Text saved before this was kept counts as such: when it was is not known.
+  ALTER TABLE select_captions ADD COLUMN saved_published INTEGER NOT NULL DEFAULT 1
+    CHECK (saved_published IN (0, 1));
+  -- 1 when the post was built with no published location and text saved with its owner knowing
+  -- that. Null for a post built before this was kept.
+  ALTER TABLE posts ADD COLUMN own_text_checked INTEGER CHECK (own_text_checked IN (0, 1));
+  `,
+  // 11: coordinates typed for a select that were since cleared or replaced, so text that still has
+  // them is not posted while its location is not published. Self-contained, as 10 is.
+  `
+  -- Private: only compared with text written for the select, and deleted with it.
+  CREATE TABLE past_coordinates (
+    select_id TEXT NOT NULL REFERENCES selects (id) ON DELETE CASCADE,
+    latitude REAL NOT NULL,
+    longitude REAL NOT NULL,
+    PRIMARY KEY (select_id, latitude, longitude)
+  );
+  `,
+  // 12: whether a deleted select's location was hidden, so a re-export of it stays hidden. Null
   // when not known: the select is still here, or was deleted before this was kept.
   `
   ALTER TABLE fingerprints ADD COLUMN location_hidden INTEGER CHECK (location_hidden IN (0, 1));
