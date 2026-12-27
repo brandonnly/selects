@@ -8,6 +8,7 @@ import { buildCaption, checkCaption, type LimitCheck } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
+import { createFailureLog } from "./failure-log";
 import { FRAME_HEIGHT, FRAME_WIDTH, type FrameRenderer } from "./frame";
 import { type InstagramApi, InstagramError } from "./instagram";
 import type { InstagramAccount } from "./instagram-account";
@@ -268,10 +269,10 @@ export function createPublisher(options: PublisherOptions) {
       .map((found) => found.select_id)
       .filter((selectId): selectId is string => selectId !== null);
 
-  const toPost = (found: PostRow): Post => ({
+  const toPost = (found: PostRow, selectIds: string[]): Post => ({
     id: found.id,
     state: found.state,
-    selectIds: selectIdsOf(found.id),
+    selectIds,
     caption: found.caption,
     altText: found.alt_text,
     hashtagSet: found.hashtag_set,
@@ -288,7 +289,27 @@ export function createPublisher(options: PublisherOptions) {
   const postOf = (id: string): Post => {
     const found = row(id);
     if (found === null) throw new Error("The post is gone");
-    return toPost(found);
+    return toPost(found, selectIdsOf(id));
+  };
+
+  /** The posts in one part of the list, newest first, in two statements however many there are. */
+  const listed = (part: "state = 'dry-run'" | "state != 'dry-run'"): Post[] => {
+    const rows = db
+      .query<PostRow, []>(`SELECT * FROM posts WHERE ${part} ORDER BY created_at DESC, rowid DESC`)
+      .all();
+    const selects = db
+      .query<{ post_id: string; select_id: string }, []>(
+        `SELECT post_id, select_id FROM post_selects JOIN posts ON posts.id = post_id
+         WHERE ${part} AND select_id IS NOT NULL ORDER BY post_id, position`,
+      )
+      .all();
+    const byPost = new Map<string, string[]>();
+    for (const { post_id, select_id } of selects) {
+      const its = byPost.get(post_id);
+      if (its === undefined) byPost.set(post_id, [select_id]);
+      else its.push(select_id);
+    }
+    return rows.map((found) => toPost(found, byPost.get(found.id) ?? []));
   };
 
   // One attempt at a time, so two never work on the same post or race for a select.
@@ -298,6 +319,15 @@ export function createPublisher(options: PublisherOptions) {
     queue = run.catch(() => {});
     return run;
   };
+
+  /** Frames on the cleanup record that could not be deleted. They are tried again on every run. */
+  const undeleted = createFailureLog({
+    failed: (count, reason) =>
+      count === 1
+        ? `A frame could not be deleted from the bucket; it will be tried again: ${reason}`
+        : `${count} frames could not be deleted from the bucket; they will be tried again: ${reason}`,
+    over: "The frames that could not be deleted from the bucket are now gone.",
+  });
 
   const toGallery = () => (options.galleryWanted?.() ? 1 : 0);
 
@@ -734,6 +764,7 @@ export function createPublisher(options: PublisherOptions) {
           options.mode,
         );
         await deleteObject(key);
+        undeleted.say();
       });
 
       const containerId = await api.createContainer(token, userId, {
@@ -810,19 +841,24 @@ export function createPublisher(options: PublisherOptions) {
         return found;
       })
       .immediate();
-    if (key !== undefined) await deleteObject(key);
+    if (key === undefined) return;
+    await deleteObject(key);
+    undeleted.say();
   }
 
-  /** Deletes an object in the cleanup record, and takes it off the record once it is gone. */
+  /**
+   * Deletes an object in the cleanup record, and takes it off the record once it is gone. The
+   * caller has `undeleted` say what failed.
+   */
   async function deleteObject(key: string): Promise<void> {
     if ("missing" in options.bucket) return;
     try {
       await options.bucket.delete(key);
       db.query("DELETE FROM bucket_cleanup WHERE key = ?").run(key);
+      undeleted.ended(key);
     } catch (error) {
-      console.error(
-        `A frame could not be deleted from the bucket; it will be tried again (${errorKind(error)}).`,
-      );
+      // Its own message, which carries no key or link: every bucket error is of one kind.
+      undeleted.failed(key, asFailure(error, undefined).message);
     }
   }
 
@@ -938,7 +974,10 @@ export function createPublisher(options: PublisherOptions) {
         "SELECT key FROM bucket_cleanup WHERE mode IS NULL OR mode = ? ORDER BY added_at, key",
       )
       .all(options.mode);
+    // One the gallery deleted meanwhile is off the record, and is not tried here again.
+    undeleted.keepOnly(discarded.map(({ key }) => key));
     for (const { key } of discarded) await serially(() => deleteObject(key));
+    undeleted.say();
   }
 
   /** How what would be sent now differs from what the owner confirmed. */
@@ -1050,22 +1089,12 @@ export function createPublisher(options: PublisherOptions) {
 
     /** Every post that was or is being published, newest first. Not dry runs. */
     posts(): Post[] {
-      return db
-        .query<PostRow, []>(
-          "SELECT * FROM posts WHERE state != 'dry-run' ORDER BY created_at DESC, rowid DESC",
-        )
-        .all()
-        .map(toPost);
+      return listed("state != 'dry-run'");
     },
 
     /** The latest dry runs, newest first. */
     dryRuns(): Post[] {
-      return db
-        .query<PostRow, []>(
-          "SELECT * FROM posts WHERE state = 'dry-run' ORDER BY created_at DESC, rowid DESC",
-        )
-        .all()
-        .map(toPost);
+      return listed("state = 'dry-run'");
     },
 
     /**
@@ -1096,7 +1125,7 @@ export function createPublisher(options: PublisherOptions) {
 
     post(id: string): Post | undefined {
       const found = row(id);
-      return found === null ? undefined : toPost(found);
+      return found === null ? undefined : toPost(found, selectIdsOf(id));
     },
 
     /** Settles once every attempt asked for so far has finished. */

@@ -307,7 +307,7 @@ These run in CI on every pull request, with a build of the image that is started
 ```sh
 bun run typecheck
 bun run lint     # Biome; `bun run format` fixes what it can
-bun test
+bun run test     # the whole suite in parallel groups; `bun test <file>` runs one file
 bun run build
 ```
 

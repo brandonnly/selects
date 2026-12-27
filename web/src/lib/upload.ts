@@ -71,3 +71,15 @@ export async function eachLimited<T>(items: T[], limit: number, task: (item: T) 
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
+
+/**
+ * Runs batches one after another, so picking more files while some upload never raises the number
+ * in flight. Calls `onEnd` once after each batch, and starts the next without waiting for it.
+ */
+export function createBatches(limit: number) {
+  let last: Promise<void> = Promise.resolve();
+  return <T>(items: T[], task: (item: T) => Promise<void>, onEnd: () => void): Promise<void> => {
+    last = last.then(() => eachLimited(items, limit, task)).then(onEnd);
+    return last;
+  };
+}

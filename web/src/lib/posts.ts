@@ -40,10 +40,26 @@ export function describePost(
   }
 }
 
+/**
+ * When the first of the posts under way can next change: 0, for now, while one is being published
+ * or its next attempt has no time; the time of the soonest attempt while all wait to be retried.
+ * Undefined with none under way.
+ */
+export function nextChangeAt(posts: Pick<Post, "state" | "nextAttemptAt">[]): number | undefined {
+  let soonest: number | undefined;
+  for (const { state, nextAttemptAt } of posts) {
+    if (state !== "publishing" && state !== "retrying") continue;
+    const at = state === "publishing" ? 0 : (nextAttemptAt ?? 0);
+    soonest = Math.min(soonest ?? at, at);
+  }
+  return soonest;
+}
+
 export function time(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-export function dateTime(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** For a post's date and time. Making one costs far more than using it: share it between rows. */
+export function dateTimeFormat(locale?: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 }

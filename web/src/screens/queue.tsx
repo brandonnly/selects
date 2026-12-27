@@ -15,6 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { pollWhileVisible } from "@/lib/polling";
+import { createSaves } from "@/lib/saves";
 import { describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
@@ -58,17 +59,16 @@ export function QueueScreen() {
     [loadSchedule],
   );
 
-  // Queue changes go one after another; only the answer to the latest is shown. A read is shown
-  // only if no change was started or waiting while it ran, and no read that began after it has been
-  // shown: an older read never replaces a newer queue.
-  const sending = useRef<Promise<unknown>>(Promise.resolve());
-  const sent = useRef(0);
-  const waiting = useRef(0);
+  // Queue changes go one after another, and one that a newer change has replaced is not sent: each
+  // save holds the whole queue. Only the answer to the latest is shown. A read is shown only if no
+  // change was started or waiting while it ran, and no read that began after it has been shown: an
+  // older read never replaces a newer queue.
+  const [saves] = useState(createSaves);
   const reads = useRef(0);
   const shownRead = useRef(0);
   const loadQueue = useCallback(async () => {
-    const mine = sent.current;
-    const quiet = () => mine === sent.current && waiting.current === 0;
+    const mine = saves.started();
+    const quiet = () => mine === saves.started() && saves.waiting() === 0;
     if (!quiet()) return;
     const read = ++reads.current;
     let failed = true;
@@ -82,7 +82,7 @@ export function QueueScreen() {
     } catch {}
     // How a read went says nothing about now once a later one has been shown.
     if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
-  }, []);
+  }, [saves]);
   const retry = () => {
     void loadSchedule();
     void loadQueue();
@@ -99,24 +99,17 @@ export function QueueScreen() {
 
   const changeQueue = (next: QueueView) => {
     setQueue(next);
-    const mine = ++sent.current;
-    waiting.current++;
     const selectIds = next.queue.map((select) => select.id);
-    sending.current = sending.current
+    void saves.save(
       // Next up changes with the queue: a schedule read overlapping it is not shown.
-      .then(() => track(fresh, () => api.queue.put({ selectIds })))
-      .then(({ answer: { data, error } }) => {
-        if (mine !== sent.current) return;
+      () => track(fresh, () => api.queue.put({ selectIds })),
+      ({ answer: { data, error } }) => {
         setQueueError(error !== null);
         if (data) setQueue(data);
         void loadSchedule();
-      })
-      .catch(() => {
-        if (mine === sent.current) setQueueError(true);
-      })
-      .finally(() => {
-        waiting.current--;
-      });
+      },
+      () => setQueueError(true),
+    );
   };
 
   const nextUp = useMemo(

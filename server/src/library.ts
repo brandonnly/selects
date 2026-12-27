@@ -11,6 +11,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { createFailureLog } from "./failure-log";
 import {
   type CaptureData,
   EXTENSIONS,
@@ -303,12 +304,24 @@ export function createLibrary({
     return toRejection(saved);
   }
 
+  /** Inbox files that could not be processed. They are tried again on every scan. */
+  const stuck = createFailureLog({
+    failed: (count, reason) =>
+      count === 1
+        ? `An inbox file could not be processed and was left in place (${reason}).`
+        : `${count} inbox files could not be processed and were left in place (${reason}).`,
+    over: "The inbox files that could not be processed have now been processed or removed.",
+  });
+
   async function scanInboxNow(): Promise<ScanResult> {
     mkdirSync(dirs.rejected, { recursive: true });
     const result: ScanResult = { added: 0, rejected: 0 };
     const settled = Date.now() - inboxSettleMs;
-    for (const entry of readdirSync(dirs.inbox, { withFileTypes: true })) {
-      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+    const files = readdirSync(dirs.inbox, { withFileTypes: true }).filter(
+      (entry) => entry.isFile() && !entry.name.startsWith("."),
+    );
+    stuck.keepOnly(files.map((entry) => entry.name));
+    for (const entry of files) {
       const path = join(dirs.inbox, entry.name);
       // One file that fails stays for the next scan and never holds up the rest.
       try {
@@ -319,6 +332,7 @@ export function createLibrary({
         const ingested = await ingest(path, { fileName: entry.name, source: "inbox" });
         if (ingested.status === "added") {
           result.added++;
+          stuck.ended(entry.name);
           continue;
         }
         const target = freePath(dirs.rejected, entry.name);
@@ -335,10 +349,12 @@ export function createLibrary({
           throw error;
         }
         result.rejected++;
+        stuck.ended(entry.name);
       } catch (error) {
-        console.error(`An inbox file could not be processed and was left in place (${errorKind(error)}).`);
+        stuck.failed(entry.name, errorKind(error));
       }
     }
+    stuck.say();
     return result;
   }
 

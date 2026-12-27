@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted, November 13, 2026.
+Accepted, November 13, 2026. [ADR 0011](0011-tick-time-writes.md) replaces how often a tick stores
+its time.
 
 ## Context
 

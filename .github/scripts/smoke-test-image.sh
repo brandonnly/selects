@@ -39,12 +39,12 @@ start() {
   shift 2
   docker volume create "$name" >/dev/null
   docker run --detach --name "$name" --volume "$name:/data" --publish "127.0.0.1:$port:3000" \
-    --health-interval 2s "$@" "$image" >/dev/null
+    --health-interval 2s --health-start-interval 250ms "$@" "$image" >/dev/null
 }
 
 wait_healthy() {
   local name=$1 status=starting
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 480); do
     status=$(docker inspect --format '{{.State.Health.Status}}' "$name")
     if [ "$status" = healthy ]; then
       check "$name passes its health check"
@@ -52,7 +52,7 @@ wait_healthy() {
     fi
     if [ "$status" = unhealthy ]; then break; fi
     if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]; then break; fi
-    sleep 2
+    sleep 0.25
   done
   fail "$name did not become healthy (health: $status)" "$name"
 }
@@ -127,7 +127,7 @@ check "with a password, only the health check, the manifest and the icons answer
 mkdir "$work/data"
 sudo chown 99:100 "$work/data"
 docker run --detach --name "$other" --user 99:100 --volume "$work/data:/data" \
-  --publish 127.0.0.1:3002:3000 --health-interval 2s "$image" >/dev/null
+  --publish 127.0.0.1:3002:3000 --health-interval 2s --health-start-interval 250ms "$image" >/dev/null
 wait_healthy "$other"
 [ "$(docker exec "$other" id -u)" = 99 ] || fail "the server does not run as the user given" "$other"
 docker exec "$other" test -f /data/selects.db || fail "the database is not in the mounted folder" "$other"

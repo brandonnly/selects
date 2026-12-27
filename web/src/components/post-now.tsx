@@ -5,10 +5,10 @@ import { Link } from "react-router";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
-import { pollWhileVisible } from "@/lib/polling";
-import { describePost } from "@/lib/posts";
+import { pollWhileVisible, untilNextPoll } from "@/lib/polling";
+import { describePost, nextChangeAt } from "@/lib/posts";
 
-/** How often a post being published is checked on. */
+/** How often a post is checked on while it is being published or its retry is due. */
 const POLL_MS = 1500;
 /** The confirmation's frame: big enough to check, quick to render. */
 const FRAME_WIDTH = 480;
@@ -47,25 +47,31 @@ export function PostNow({
     };
   }, []);
 
-  // A post being published is checked on until it settles.
-  const sentId = state.step === "sent" && isPending(state.post) ? state.post.id : undefined;
+  // A post under way is checked on until it settles.
+  const dueAt = state.step === "sent" ? nextChangeAt([state.post]) : undefined;
+  const sentId = state.step === "sent" && dueAt !== undefined ? state.post.id : undefined;
+  // Kept across changes of rate, which start the checks again while an answer may be on its way:
+  // one that arrives after a newer answer, or once the post has settled, is ignored.
+  const reads = useRef(0);
+  const shown = useRef(0);
+  const settledId = useRef<string>(undefined);
   useEffect(() => {
     if (sentId === undefined) return;
-    // A return can ask while a tick's answer is still on its way: one that arrives after a newer
-    // answer, or once the post has settled, is ignored.
-    let settled = false;
-    let reads = 0;
-    let shown = 0;
-    return pollWhileVisible(async () => {
-      const read = ++reads;
-      const { data } = await api.posts({ id: sentId }).get();
-      if (settled || read < shown || !live.current || !data || !("state" in data)) return;
-      shown = read;
-      settled = !isPending(data);
-      setState({ step: "sent", post: data });
-      if (settled) posted.current();
-    }, POLL_MS);
-  }, [sentId]);
+    return pollWhileVisible(
+      async () => {
+        const read = ++reads.current;
+        const { data } = await api.posts({ id: sentId }).get();
+        if (settledId.current === sentId || read < shown.current) return;
+        if (!live.current || !data || !("state" in data)) return;
+        shown.current = read;
+        setState({ step: "sent", post: data });
+        if (nextChangeAt([data]) !== undefined) return;
+        settledId.current = sentId;
+        posted.current();
+      },
+      () => untilNextPoll(dueAt, POLL_MS),
+    );
+  }, [sentId, dueAt]);
 
   // Only the newest preview asked for is shown.
   const reviewTurn = useRef(0);
@@ -311,8 +317,4 @@ function Sent({ post }: { post: Post }) {
       </Link>
     </div>
   );
-}
-
-function isPending(post: Post) {
-  return post.state === "publishing" || post.state === "retrying";
 }

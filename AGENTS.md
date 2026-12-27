@@ -13,7 +13,7 @@ served by one process. The UI calls the API through Eden, typed by `App` in `ser
 ## Commands
 
 - `bun install`, then `bun run dev` for the server and UI with reload.
-- `bun run typecheck`, `bun run lint` and `bun test` must pass before a push; CI runs them and
+- `bun run typecheck`, `bun run lint` and `bun run test` must pass before a push; CI runs them and
   `bun run build` on every pull request. `bun run format` fixes formatting.
 - `bun run build`, then `bun run start` for the production path.
 - `bun run fixtures [dir]` writes the generated fixture photos (`server/src/fixtures.ts`). Tests,

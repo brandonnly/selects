@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
@@ -598,6 +598,91 @@ describe("the inbox", () => {
 
     expect(await scan()).toEqual({ added: 2, rejected: 0 });
     expect(readdirSync(inbox())).toEqual(["rejected"]);
+  });
+
+  describe("the log while files cannot be processed", () => {
+    let lines: string[];
+    let spies: { mockRestore(): void }[];
+    const thumbnails = () => join(dataDir, "thumbnails");
+    const originals = () => join(dataDir, "originals");
+    beforeEach(() => {
+      lines = [];
+      spies = (["log", "error"] as const).map((method) =>
+        spyOn(console, method).mockImplementation((...args) => void lines.push(args.join(" "))),
+      );
+      // No thumbnail can be written, so no photo can be taken in.
+      mkdirSync(thumbnails(), { recursive: true });
+      chmodSync(thumbnails(), 0o500);
+    });
+    afterEach(() => {
+      for (const spy of spies) spy.mockRestore();
+      chmodSync(thumbnails(), 0o700);
+      if (existsSync(originals())) chmodSync(originals(), 0o700);
+    });
+
+    /** What was printed since the last call. */
+    const printed = () => lines.splice(0);
+    const ONE = /^An inbox file could not be processed and was left in place \(\w+\)\.$/;
+    const OVER = "The inbox files that could not be processed have now been processed or removed.";
+
+    test("says it once however many scans it lasts, naming no file, and once when it is over", async () => {
+      drop("square");
+      drop("portrait");
+
+      for (let run = 0; run < 3; run++) expect(await scan()).toEqual({ added: 0, rejected: 0 });
+      const said = printed();
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(/^2 inbox files could not be processed and were left in place \(\w+\)\.$/);
+
+      chmodSync(thumbnails(), 0o700);
+      expect(await scan()).toEqual({ added: 2, rejected: 0 });
+      await scan();
+      expect(printed()).toEqual([OVER]);
+    });
+
+    test("says a file that starts failing after the first", async () => {
+      drop("square");
+      await scan();
+      printed();
+
+      drop("portrait");
+      for (let run = 0; run < 2; run++) await scan();
+
+      const said = printed();
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(ONE);
+    });
+
+    test("says a new reason", async () => {
+      drop("square");
+      await scan();
+      const [first] = printed();
+
+      // Thumbnails can be written again, and originals no longer can.
+      chmodSync(thumbnails(), 0o700);
+      mkdirSync(originals(), { recursive: true });
+      chmodSync(originals(), 0o500);
+      for (let run = 0; run < 2; run++) await scan();
+
+      const said = printed();
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(ONE);
+      expect(said[0]).not.toBe(first);
+    });
+
+    test("forgets a file taken out of the inbox", async () => {
+      const path = drop("square");
+      await scan();
+      printed();
+
+      rmSync(path);
+      for (let run = 0; run < 2; run++) await scan();
+      expect(printed()).toEqual([OVER]);
+
+      drop("square");
+      await scan();
+      expect(printed()).toHaveLength(1);
+    });
   });
 
   test("ignores hidden files and folders", async () => {

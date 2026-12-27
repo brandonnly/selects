@@ -5,15 +5,13 @@ import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
 import { describeGallery, galleryPolling, postName } from "@/lib/gallery";
-import { pollWhileVisible } from "@/lib/polling";
-import { dateTime, describePost } from "@/lib/posts";
+import { pollWhileVisible, untilNextPoll } from "@/lib/polling";
+import { dateTimeFormat, describePost, nextChangeAt } from "@/lib/posts";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
-/** How often the list is checked again while a post is still being published. */
+/** How often the list is checked again while a post is being published or its retry is due. */
 const POLL_MS = 3000;
-/** And while one needs checking: Selects checks with Instagram every few minutes. */
-const UNCONFIRMED_POLL_MS = 60_000;
 
 type Loaded = { posts: Post[]; dryRuns: Post[]; gallery: GalleryView | undefined };
 
@@ -43,27 +41,30 @@ export function PostedScreen() {
     void load();
   }, [load]);
 
-  const pending =
-    loaded?.posts.some((post) => post.state === "publishing" || post.state === "retrying") ?? false;
   const unconfirmed = loaded?.posts.some((post) => post.state === "unconfirmed") ?? false;
   // Gallery writes and removals finish in the background, and are retried while they fail.
   const gallery = galleryPolling(
     loaded?.gallery?.posts ?? [],
     loaded?.gallery?.availability.available ?? true,
   );
-  const pollMs =
-    pending || gallery === "soon"
-      ? POLL_MS
-      : // A failed gallery request is asked again, so what is shown does not stay stale.
-        unconfirmed || gallery === "later" || galleryError
-        ? UNCONFIRMED_POLL_MS
-        : undefined;
+  // When something shown can next change: now, at the next attempt, or at no known time.
+  const dueAt =
+    gallery === "soon"
+      ? 0
+      : (nextChangeAt(loaded?.posts ?? []) ??
+        // Selects checks an unconfirmed post with Instagram every few minutes. A failed gallery
+        // request is asked again, so what is shown does not stay stale.
+        (unconfirmed || gallery === "later" || galleryError ? Number.POSITIVE_INFINITY : undefined));
   const galleryById = useMemo(
     () => new Map(loaded?.gallery?.posts.map((entry) => [entry.postId, entry])),
     [loaded?.gallery],
   );
   // Even with nothing to poll for, a return loads: a scheduled post may have gone out meanwhile.
-  useEffect(() => pollWhileVisible(load, pollMs), [pollMs, load]);
+  useEffect(() => pollWhileVisible(load, () => untilNextPoll(dueAt, POLL_MS)), [dueAt, load]);
+
+  // Made on every render, never kept: it holds the timezone it was made in, and a phone travels.
+  // A return to the app renders again, so the dates follow it.
+  const dates = dateTimeFormat();
 
   return (
     <Screen
@@ -99,6 +100,7 @@ export function PostedScreen() {
             <PostRow
               key={post.id}
               post={post}
+              dates={dates}
               gallery={galleryById.get(post.id)}
               mode={loaded.gallery?.mode}
               onChange={load}
@@ -119,7 +121,7 @@ export function PostedScreen() {
           </div>
           <ul className="flex flex-col divide-y border-t">
             {loaded.dryRuns.map((post) => (
-              <DryRunRow key={post.id} post={post} />
+              <DryRunRow key={post.id} post={post} dates={dates} />
             ))}
           </ul>
         </section>
@@ -130,17 +132,20 @@ export function PostedScreen() {
 
 function PostRow({
   post,
+  dates,
   gallery,
   mode,
   onChange,
 }: {
   post: Post;
+  dates: Intl.DateTimeFormat;
   gallery: GalleryPost | undefined;
   mode: GalleryPost["mode"] | undefined;
   onChange: () => Promise<void>;
 }) {
   const { label, detail } = describePost(post);
   const [selectId] = post.selectIds;
+  const date = dates.format(post.publishedAt ?? post.createdAt);
   return (
     <li className="grid grid-cols-[27%_1fr] items-start gap-4 py-5 md:grid-cols-[10rem_1fr] md:gap-10 md:py-7">
       <Thumbnail selectId={selectId} alt={post.altText} />
@@ -158,7 +163,7 @@ function PostRow({
             {post.mode === "fake" && post.state !== "published" && (
               <span className="font-medium">Fake mode</span>
             )}
-            {dateTime(post.publishedAt ?? post.createdAt)}
+            {date}
           </span>
         </div>
         <p className="whitespace-pre-line break-words leading-relaxed">{post.caption}</p>
@@ -187,12 +192,7 @@ function PostRow({
         )}
         {post.state === "unconfirmed" && <Resolve post={post} onResolved={onChange} />}
         {gallery !== undefined && mode !== undefined && (
-          <GalleryState
-            entry={gallery}
-            mode={mode}
-            name={postName(dateTime(post.publishedAt ?? post.createdAt), post.caption)}
-            onChange={onChange}
-          />
+          <GalleryState entry={gallery} mode={mode} name={postName(date, post.caption)} onChange={onChange} />
         )}
       </div>
     </li>
@@ -397,7 +397,7 @@ function Resolve({ post, onResolved }: { post: Post; onResolved: () => Promise<v
   );
 }
 
-function DryRunRow({ post }: { post: Post }) {
+function DryRunRow({ post, dates }: { post: Post; dates: Intl.DateTimeFormat }) {
   const report = post.report;
   return (
     <li className="flex flex-col gap-6 py-5 sm:flex-row sm:items-start">
@@ -408,7 +408,7 @@ function DryRunRow({ post }: { post: Post }) {
         className="aspect-[4/5] w-full max-w-40 shrink-0 rounded-sm border bg-muted object-contain"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
-        <span className="text-xs text-muted-foreground">{dateTime(post.createdAt)}</span>
+        <span className="text-xs text-muted-foreground">{dates.format(post.createdAt)}</span>
         <p className="whitespace-pre-wrap break-words">{post.caption}</p>
         <p className="text-xs text-muted-foreground">Alt text: {post.altText}</p>
         {report !== null && (

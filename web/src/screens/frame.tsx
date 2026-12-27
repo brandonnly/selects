@@ -1,5 +1,5 @@
 import type { FontOverride, FrameField, FrameSettings, Select } from "@selects/server";
-import { type ReactNode, useEffect, useState } from "react";
+import { memo, type ReactNode, useEffect, useState } from "react";
 import { api } from "@/api";
 import {
   Select as ChoiceSelect,
@@ -265,7 +265,11 @@ function Preview({ url, pending, empty }: { url: string | undefined; pending: bo
   );
 }
 
-export function PreviewPicker({
+/**
+ * Draws a button for every photo, so it skips the renders each slider step and keystroke causes. An
+ * inline callback or a list filtered while rendering would undo that: pass props that stay the same.
+ */
+export const PreviewPicker = memo(function PreviewPicker({
   selects,
   chosen,
   onChoose,
@@ -301,7 +305,7 @@ export function PreviewPicker({
       </div>
     </fieldset>
   );
-}
+});
 
 function FontOverrideNote({ override }: { override: FontOverride | null }) {
   if (override === null) {
