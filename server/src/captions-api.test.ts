@@ -342,6 +342,44 @@ describe("a select whose location is withheld", () => {
       expect((await json(await request(`/api/selects/${id}/caption`))).own).toEqual(own);
     });
 
+    test.each([
+      ["cleared", {}],
+      ["replaced", { coordinates: { latitude: 1, longitude: 2 } }],
+    ])(
+      "refused unchanged with coordinates typed for it and then %s, which nothing gives back",
+      async (_, edits) => {
+        const id = await addSelect("noExif");
+        const typed = { latitude: 20.5, longitude: -120.75 };
+        await send("PUT", `/api/selects/${id}/capture`, {
+          edits: { coordinates: typed },
+          locationHidden: false,
+        });
+        const template = (await json(await request(`/api/selects/${id}/caption`))).fromTemplate.caption;
+        expect(template).toContain("20°30'00\"N 120°45'00\"W");
+        for (const copied of [
+          { caption: template, altText: null },
+          { caption: null, altText: template },
+        ]) {
+          await send("PUT", `/api/selects/${id}/capture`, {
+            edits: { coordinates: typed },
+            locationHidden: false,
+          });
+          expect((await save(id, { ...copied, locationPublished: true })).status).toBe(200);
+          await send("PUT", `/api/selects/${id}/capture`, { edits, locationHidden: true });
+
+          const refused = await save(id, { ...copied, locationPublished: false });
+          expect(refused.status).toBe(422);
+          expect((await json(refused)).problems[0]).toContain("has its coordinates");
+          expect(await posts(id)).toHaveLength(1);
+          await save(id, { caption: null, altText: null });
+          for (const path of ["capture", "caption", "publish"]) {
+            const body = await (await request(`/api/selects/${id}/${path}`)).text();
+            for (const secret of ["20.5", "120.75", "20°30"]) expect(body).not.toContain(secret);
+          }
+        }
+      },
+    );
+
     test("let through when it never had a location", async () => {
       const id = await addSelect("noExif");
       await save(id, { ...own, locationPublished: false });

@@ -326,4 +326,15 @@ export const migrations: readonly Migration[] = [
   -- that. Null for a post built before this was kept.
   ALTER TABLE posts ADD COLUMN own_text_checked INTEGER CHECK (own_text_checked IN (0, 1));
   `,
+  // 11: coordinates typed for a select that were since cleared or replaced, so text that still has
+  // them is not posted while its location is not published. Self-contained, as 10 is.
+  `
+  -- Private: only compared with text written for the select, and deleted with it.
+  CREATE TABLE past_coordinates (
+    select_id TEXT NOT NULL REFERENCES selects (id) ON DELETE CASCADE,
+    latitude REAL NOT NULL,
+    longitude REAL NOT NULL,
+    PRIMARY KEY (select_id, latitude, longitude)
+  );
+  `,
 ];

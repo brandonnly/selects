@@ -23,8 +23,13 @@ numbers in them.
   from an editor that still showed the location as published confirms nothing. Selects never takes
   anything out of the text itself: its owner would not see it happen.
 - **Coordinates as Selects prints them are refused even then.** While the location is not published,
-  text with the file's or the edited coordinates exactly as a frame or caption prints them, in
-  degrees, minutes and seconds or in decimals, is not saved or posted.
+  text with coordinates of the select exactly as a frame or caption prints them, in degrees, minutes
+  and seconds or in decimals, is not saved or posted. They are the file's, the edited ones, and any
+  typed for the select before and since cleared or replaced. Selects keeps those only for this
+  comparison: they are not shown, listed or logged, and are deleted with the select.
+- **The text checked is the text sent.** Each privacy check of an attempt
+  ([ADR 0006](0006-publishing-safety.md)) also needs the caption and alt text to read as they were
+  built. Text replaced meanwhile is built and checked again.
 - **The manifest goes by what the post recorded when it was sent.** A post sent with no published
   location lists text written by hand only when the post recorded that its owner had confirmed it.
   Otherwise it is listed as empty for good, whatever is done to the select later.
@@ -34,6 +39,8 @@ numbers in them.
 - Text saved before this was kept counts as saved while the location was published: when it was is
   not known. Its owner saves it once more before it posts, also for a select that never had a
   location. On posts already sent with no published location, it leaves the manifest.
+- Coordinates cleared or replaced before this was kept are not known. Text that has them is stopped
+  until its owner confirms it, and not refused after that.
 - Text its owner confirmed is posted as written. A place it still gives in any other form is up to
   them.
 - Text is sent as written while the location is published, also when the coordinates were edited to

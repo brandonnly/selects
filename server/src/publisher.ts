@@ -158,7 +158,7 @@ export const RETRY_DELAYS = [2 * MINUTE, 5 * MINUTE, 8 * MINUTE] as const;
  */
 export const META_CONTAINER_POLLING = { intervalMs: MINUTE, limitMs: 5 * MINUTE } as const;
 
-/** How often the content is built again when a select's capture data changes during an attempt. */
+/** How often the content is built again when a select's text or capture data changes during an attempt. */
 const MAX_ROUNDS = 3;
 
 /**
@@ -733,9 +733,13 @@ export function createPublisher(options: PublisherOptions) {
       await dropObject(post.id);
     }
 
+    // Drawn at most once: with no set stored, or one that is gone, each build would draw its own,
+    // and the caption would never read the same twice.
+    let hashtagSet = post.hashtag_set;
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      const content = build(selectIds, post.hashtag_set);
+      const content = build(selectIds, hashtagSet);
       if (content === undefined) throw new PostFailure("The select was deleted.", false);
+      hashtagSet = content.hashtagSet ?? hashtagSet;
       // Templates, settings or the select's data edited since the post was confirmed: it is
       // not sent as something its owner never saw.
       if (post.confirmed !== null && !stillConfirmed(post.confirmed, selectIds, content)) {
@@ -751,19 +755,22 @@ export function createPublisher(options: PublisherOptions) {
         withheld_caption: content.withheldCaption,
         withheld_alt_text: content.withheldAltText,
         own_text_checked: content.ownTextChecked ? 1 : 0,
+        hashtag_set: content.hashtagSet,
         capture: content.fingerprint,
       });
       if (content.check.problems.length > 0) {
         throw new PostFailure(`The caption can't be posted. ${content.check.problems.join(" ")}`, false);
       }
       // Nothing a privacy rule or an edit changed since this attempt built its content, and still
-      // what the post was confirmed with.
+      // what the post was confirmed with. The text checked now is the text it sends.
       const unchanged = () => {
-        const now = build(selectIds, post.hashtag_set);
+        const now = build(selectIds, hashtagSet);
         return (
           now !== undefined &&
           now.check.problems.length === 0 &&
           now.fingerprint === content.fingerprint &&
+          now.caption === content.caption &&
+          now.altText === content.altText &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         );
       };
@@ -808,7 +815,10 @@ export function createPublisher(options: PublisherOptions) {
       }
       return publishContainer(containerId);
     }
-    throw new PostFailure("The select's capture data kept changing while it was being published.", true);
+    throw new PostFailure(
+      "The select's caption or capture data kept changing while it was being published.",
+      true,
+    );
   }
 
   async function waitUntilFinished(token: string, containerId: string): Promise<void> {

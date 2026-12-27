@@ -75,6 +75,7 @@ function setup(
     renderer?: PublisherOptions["renderer"];
     mode?: PublisherOptions["mode"];
     onSettled?: PublisherOptions["onSettled"];
+    random?: PublisherOptions["random"];
   } = {},
 ) {
   const zones = createZones(db);
@@ -104,7 +105,7 @@ function setup(
       : (options.wrapBucket?.(bucket) ?? bucket),
     clock,
     mode: options.mode ?? "fake",
-    random: () => 0,
+    random: options.random ?? (() => 0),
     onSettled: options.onSettled,
   });
   return { publisher, zones, captures, settings, captionStore, account, renderer };
@@ -1073,13 +1074,22 @@ describe("location privacy while publishing", () => {
     });
 
     /** Parts, and a way to hide the location (or do `what`) at one moment of the next attempt. */
-    const withHidingDuring = async (moment: "upload" | "processing" | "deletion") => {
+    const withHidingDuring = async (moment: "render" | "upload" | "processing" | "deletion") => {
       let act = () => {};
       const once = () => {
         act();
         act = () => {};
       };
+      const renderer = createFrameOnceRenderer({ dataDir });
       const parts = setup({
+        renderer: {
+          ...renderer,
+          render: async (...args) => {
+            const jpeg = await renderer.render(...args);
+            if (moment === "render") once();
+            return jpeg;
+          },
+        },
         wrapBucket: (bucket) => ({
           ...bucket,
           put: async (...args) => {
@@ -1138,6 +1148,111 @@ describe("location privacy while publishing", () => {
       expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
       expect(instagram.media).toHaveLength(0);
       expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test.each(["render", "upload", "processing"] as const)(
+      "is sent as it reads now when it is replaced, and the hidden coordinates change, during the %s",
+      async (moment) => {
+        const { parts, id, arm } = await withHidingDuring(moment);
+        hide(parts, id);
+        // Allowed while the photo has other coordinates, and refused once it has these.
+        const old = { caption: "Low tide. 33°15'00\"S 18°30'00\"E", altText: "At -33.2500, 18.5000" };
+        parts.captionStore.setOverride(id, old, false);
+        // An older version's post, which has nothing it was confirmed with to compare.
+        instagram.fail("container", "transient");
+        const post = await postNow(parts.publisher, id);
+        expect(post.state).toBe("retrying");
+        db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+        arm(() => {
+          parts.captionStore.setOverride(id, { caption: "Low tide.", altText: "The pier." }, false);
+          parts.captures.save(id, {
+            edits: { coordinates: { latitude: -33.25, longitude: 18.5 } },
+            locationHidden: true,
+          });
+        });
+        await after(parts.publisher, 2 * MINUTE);
+
+        expect(parts.publisher.post(post.id)).toMatchObject({
+          state: "published",
+          caption: "Low tide.",
+          altText: "The pier.",
+        });
+        expect(instagram.media.map(({ caption, altText }) => ({ caption, altText }))).toEqual([
+          { caption: "Low tide.", altText: "The pier." },
+        ]);
+        // Before the container is made, Instagram is never given the old text at all.
+        const given = instagram.containers().filter(({ caption }) => caption === old.caption);
+        expect(given).toHaveLength(moment === "processing" ? 1 : 0);
+      },
+    );
+
+    test("taken back to the template before a retry keeps one hashtag set for the whole attempt", async () => {
+      let draws = 0;
+      const parts = setup({ random: () => (draws++ % 2 === 0 ? 0 : 0.9) });
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.hashtagSet).toBeNull();
+      db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+      parts.captionStore.setOverride(id, { caption: null, altText: null });
+      await after(parts.publisher, 2 * MINUTE);
+
+      const sent = parts.publisher.post(post.id);
+      expect(sent?.state).toBe("published");
+      expect(instagram.containers()).toHaveLength(1);
+      expect(instagram.media[0]?.caption).toBe(sent?.caption ?? "");
+      expect(sent?.caption).toContain(sent?.hashtagSet === "Film" ? "#film" : "#night");
+    });
+
+    describe("holding coordinates typed for the photo before", () => {
+      const typed = { latitude: 20.5, longitude: -120.75 };
+      const other = { latitude: 1, longitude: 2 };
+      const PRINTED = ["20°30'00\"N 120°45'00\"W", "20.5000, -120.7500"];
+      const GONE = [
+        ["cleared", {}],
+        ["replaced", { coordinates: other }],
+        ["replaced and then cleared", { coordinates: other }, {}],
+      ] as const;
+      for (const [how, ...edits] of GONE) {
+        for (const field of ["caption", "altText"] as const) {
+          test(`is refused in its ${field} once they are ${how}, even saved again`, async () => {
+            const parts = setup();
+            await connect(parts.account);
+            const id = await addSelect("noExif");
+            parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
+            for (const next of edits) parts.captures.save(id, { edits: next, locationHidden: true });
+            for (const printed of PRINTED) {
+              const own = { caption: null, altText: null, [field]: `The pier, ${printed}` };
+              parts.captionStore.setOverride(id, own, false);
+              const post = await postNow(parts.publisher, id);
+              expect([printed, post.state]).toEqual([printed, "failed"]);
+              expect(post.error).toContain("has its coordinates");
+              for (const secret of [...PRINTED, "20.5", "120.75"]) expect(post.error).not.toContain(secret);
+            }
+            expectNothingSent();
+          });
+        }
+      }
+
+      test("is let through on another photo, and they go with the photo when it is deleted", async () => {
+        const parts = setup();
+        await connect(parts.account);
+        const id = await addSelect("noExif");
+        const another = await addSelect("portrait");
+        parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
+        parts.captures.save(id, { edits: {}, locationHidden: false });
+        expect(parts.captures.privatePlaces(id)).toEqual([typed]);
+
+        hide(parts, another);
+        write(parts, another, PRINTED[0] ?? "");
+        confirm(parts, another);
+        expect((await postNow(parts.publisher, another)).state).toBe("published");
+
+        library.remove(id);
+        expect(db.query("SELECT * FROM past_coordinates").all()).toEqual([]);
+      });
     });
 
     test("is not uploaded when its location is hidden while an earlier frame is deleted", async () => {

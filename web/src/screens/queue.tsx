@@ -608,6 +608,7 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
     }
   };
 
+  const held = view.attention.some((item) => item.heldUntil !== null);
   return (
     <section aria-labelledby="attention" className="flex flex-col gap-3">
       <h2 id="attention" className="section-title text-destructive">
@@ -617,10 +618,9 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
         Slots pass over these selects until you fix them in the{" "}
         <Link to="/library" className="underline underline-offset-4">
           Library
-        </Link>{" "}
-        or a hold ends. They keep their place.
-        {view.attention.some((item) => item.heldUntil !== null) &&
-          " Post now still works for one that is only on hold."}
+        </Link>
+        {held && " or a hold ends"}. They keep their place.
+        {held && " Post now still works for one that is only on hold."}
       </p>
       <ul className="flex flex-col gap-2 text-sm">
         {view.attention.map((item) => (
