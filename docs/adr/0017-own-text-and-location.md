@@ -41,6 +41,8 @@ numbers in them.
   location. On posts already sent with no published location, it leaves the manifest.
 - Coordinates cleared or replaced before this was kept are not known. Text that has them is stopped
   until its owner confirms it, and not refused after that.
+- Nightly copies of the database ([ADR 0009](0009-notifications-and-backups.md)) made before a select
+  was deleted keep its earlier coordinates until they rotate out.
 - Text its owner confirmed is posted as written. A place it still gives in any other form is up to
   them.
 - Text is sent as written while the location is published, also when the coordinates were edited to

@@ -369,8 +369,9 @@ describe("a select whose location is withheld", () => {
 
           const refused = await save(id, { ...copied, locationPublished: false });
           expect(refused.status).toBe(422);
-          expect((await json(refused)).problems[0]).toContain("has its coordinates");
-          expect(await posts(id)).toHaveLength(1);
+          const reason = (await json(refused)).problems;
+          expect(reason).toEqual([expect.stringContaining("has its coordinates")]);
+          expect(await posts(id)).toEqual(reason);
           await save(id, { caption: null, altText: null });
           for (const path of ["capture", "caption", "publish"]) {
             const body = await (await request(`/api/selects/${id}/${path}`)).text();
