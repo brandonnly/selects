@@ -36,7 +36,7 @@ const MANIFEST_HEADERS: ObjectHeaders = {
 const RETRY_DELAYS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE] as const;
 
 /** A withdrawal that fails is tried once more on the timer's next run, then waits as any other. */
-const WITHDRAWAL_DELAYS = [1000, ...RETRY_DELAYS] as const;
+const WITHDRAWAL_DELAYS = [1, ...RETRY_DELAYS] as const;
 
 /** Decimal places kept in a published coordinate: about 11 m, as the frame prints a decimal one. */
 const COORDINATE_PLACES = 4;
@@ -715,9 +715,12 @@ export function createGallery(options: GalleryOptions) {
       try {
         before = showingLocation(selectId);
       } catch {}
-      const result = change();
-      if (before === undefined || !before.every(showsLocation)) withdraw();
-      return result;
+      try {
+        return change();
+      } finally {
+        // Also when the change throws: a deletion can fail on its files after its row is gone.
+        if (before === undefined || !before.every(showsLocation)) withdraw();
+      }
     },
 
     view(): GalleryView {

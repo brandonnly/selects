@@ -1015,6 +1015,33 @@ describe("a withdrawal from the manifest", () => {
     });
   }
 
+  test("that fails just before the timer's next run is tried again by it", async () => {
+    const { parts, id, location } = await waiting({ images: [] });
+    put = refuse("manifest");
+    hide(parts, id);
+    await run(parts);
+    expect(location()).not.toBeNull();
+
+    put = undefined;
+    clock.advance(5);
+    expect(await run(parts)).toEqual(["manifest"]);
+    expect(location()).toBeNull();
+  });
+
+  test("is asked for when a deletion fails after the photo is gone from the database", async () => {
+    const { parts, id, location } = await waiting({ images: [] });
+
+    expect(() =>
+      parts.gallery.withholding(id, () => {
+        library.remove(id);
+        throw new Error("The file could not be deleted.");
+      }),
+    ).toThrow("The file could not be deleted.");
+    await parts.gallery.settled();
+
+    expect(location()).toBeNull();
+  });
+
   test("of text an older version sent unchecked is stored after a restart, before any waiting image", async () => {
     await waiting({ images: ["portrait", "square"] });
     const older = db.query<{ id: string }, []>("SELECT id FROM posts ORDER BY created_at LIMIT 1").get()?.id;
