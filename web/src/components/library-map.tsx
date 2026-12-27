@@ -34,7 +34,7 @@ export function LibraryMap({
     for (const zone of zones) zoneCircle(zone).addTo(layer);
     for (const select of located) {
       const image = document.createElement("img");
-      image.src = `/api/selects/${encodeURIComponent(select.id)}/thumbnail`;
+      image.src = `/api/selects/${encodeURIComponent(select.id)}/thumbnail?size=pin`;
       image.alt = "";
       const marker = L.marker([select.latitude, select.longitude], {
         icon: L.divIcon({ className: "selects-pin", html: image, iconSize: [44, 44] }),

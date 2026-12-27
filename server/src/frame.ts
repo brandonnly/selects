@@ -273,7 +273,7 @@ export function createFrameRenderer({ dataDir }: { dataDir: string }) {
 }
 
 /** Lets `limit` holders through at a time; the rest wait their turn in order. */
-function turns(limit: number) {
+export function turns(limit: number) {
   let free = limit;
   const waiting: (() => void)[] = [];
   return {
