@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "shadcn/tailwind.css";
 /* The only source of colors and radius: see brand/tokens/README.md. */
 @import "../../brand/tokens/selects.css";
 @import "./fonts.css";
