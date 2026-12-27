@@ -1186,6 +1186,22 @@ describe("location privacy while publishing", () => {
       },
     );
 
+    test.each([
+      ["caption", { caption: "Low tide.", altText: "The pier." }],
+      ["alt text", { caption: "The pier at noon.", altText: "Low tide." }],
+    ])("is sent as it reads now when only its %s is replaced during the render", async (_, own) => {
+      const { parts, id, arm } = await withHidingDuring("render");
+      hide(parts, id);
+      parts.captionStore.setOverride(id, { caption: "The pier at noon.", altText: "The pier." }, false);
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+      arm(() => parts.captionStore.setOverride(id, own, false));
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(instagram.media.map(({ caption, altText }) => ({ caption, altText }))).toEqual([own]);
+    });
+
     test("taken back to the template before a retry keeps one hashtag set for the whole attempt", async () => {
       let draws = 0;
       const parts = setup({ random: () => (draws++ % 2 === 0 ? 0 : 0.9) });

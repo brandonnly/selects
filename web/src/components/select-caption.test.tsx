@@ -207,15 +207,17 @@ test("the warning stays when an older load, from while the location was publishe
   expect(shown()).toEqual({ warned: true, canSave: true, asked: ["GET", "GET", "GET"] });
 });
 
-test("a load that a save overtook is asked for again, whether it is answered or fails", async () => {
+test("a load that a save overtook is asked for again, whether it is answered, fails or is cut off", async () => {
   await draw(0);
   await reply(0, answer(false));
-  for (const overtaken of ["answered", "failed"] as const) {
+  for (const overtaken of ["answered", "failed", "cut off"] as const) {
     const load = asked.length;
     await draw(load);
     await pressSave();
     const save = load + 1;
     if (overtaken === "answered") await reply(load, answer(true));
+    else if (overtaken === "cut off")
+      await reply(load, new Response("{", { headers: { "content-type": "application/json" } }));
     else {
       asked[load]?.drop();
       await settle();
