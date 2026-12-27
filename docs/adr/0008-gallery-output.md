@@ -45,11 +45,12 @@ so a coordinate or file name in it is published for good.
   image (it prints them; it is deleted through the cleanup record, never rendered again), and
   the caption and alt text stored for that case. Text cut from a caption could leave
   coordinates in a form no rule foresaw, so none is cut: a caption or alt text written by hand
-  for the select is listed as empty. Other capture data stays as it was posted. A save that
-  withholds a location the gallery shows starts a run at once, and never waits for it or fails with
-  it. No other save starts one, so a location shown again waits for the timer; any run before then
-  lists it too, since the manifest is written whole. Neither reaches the manifest while Selects is
-  stopped, or running in the other mode.
+  for the select is listed as empty. So is one on a post sent with no location, unless the post
+  recorded that its owner had checked it ([ADR 0017](0017-own-text-and-location.md)). Other capture
+  data stays as it was posted. A save that withholds a location the gallery shows starts a run at
+  once, and never waits for it or fails with it. No other save starts one, so a location shown again
+  waits for the timer; any run before then lists it too, since the manifest is written whole. Neither
+  reaches the manifest while Selects is stopped, or running in the other mode.
 - **The switch.** Off by default, and available only with a public base URL, which the URLs in
   the manifest are built on; a presigned link is never listed. Turning it off stops new posts
   writing to the gallery; a post published while it was on is still taken in. Posts already there stay until removed, and their entries keep
@@ -79,7 +80,6 @@ so a coordinate or file name in it is published for good.
   only stops further readers seeing the location.
 - A post confirmed published after its frame was deleted (an unconfirmed post) is listed with no
   framed image.
-- The framed image keeps the headers the publisher uploads it with, which set no caching.
 - Withholding a location after the fact empties a hand-written caption in the manifest, even
   where it held no coordinates.
 - Run without a public base URL after having had one, the manifest already public is still
@@ -88,7 +88,5 @@ so a coordinate or file name in it is published for good.
 - A manifest write given up on can land after a newer one and be public until it is written
   again on the next run: for that long it can list what the newer one withheld, or an image
   since deleted.
-- In fake mode a restart loses the gallery's files; they are written again, less the framed
-  images.
 - Unverified until a live run: that the bucket in use accepts unsigned `Content-Type` and
   `Cache-Control` headers on a presigned PUT, as S3 documents.

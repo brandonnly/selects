@@ -237,6 +237,33 @@ describe("a change to what may be shown", () => {
     });
   }
 
+  for (const [change, make] of Object.entries(withholds)) {
+    test(`takes hand-written text that gives the place with it once ${change}`, async () => {
+      await connect();
+      await send("PUT", "/api/gallery", { enabled: true });
+      const { selectId } = await posted("portrait", (id) =>
+        send("PUT", `/api/selects/${id}/caption`, {
+          caption: "The pier at 10.5000, -40.2500",
+          altText: "A pier, 10 and a half north",
+          locationPublished: true,
+        }),
+      );
+      expect(listed()[0]).toMatchObject({ caption: expect.stringContaining("10.5000"), location: HERE });
+
+      await make(selectId);
+      await app.gallery.settled();
+
+      expect(listed()[0]).toMatchObject({
+        caption: "",
+        altText: "",
+        location: null,
+        images: { framed: null },
+      });
+      expect(JSON.stringify(listed())).not.toMatch(/10[.°]|40[.°]|half north/);
+      expect(frames()).toEqual([]);
+    });
+  }
+
   test("waits for the timer when it shows a location again", async () => {
     const id = await shown();
     await save(id, {}, true);
