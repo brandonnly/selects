@@ -37,6 +37,8 @@ export function SelectDetails({
   const [error, setError] = useState(false);
   /** Bumped by each save, so the frame preview renders again. */
   const [version, setVersion] = useState(0);
+  /** Bumped by each saved caption, so an open Post now is built again. */
+  const [captionVersion, setCaptionVersion] = useState(0);
 
   // The select on show now, so an answer that arrives after the dialog moved on is ignored.
   const shown = useRef(select?.id);
@@ -112,7 +114,12 @@ export function SelectDetails({
               {select.alreadyPosted ? (
                 <p className="text-sm text-muted-foreground">Already posted. Excluded from future picks.</p>
               ) : (
-                <PostNow key={select.id} select={select} refresh={version} onPosted={onChanged} />
+                <PostNow
+                  key={select.id}
+                  select={select}
+                  refresh={version + captionVersion}
+                  onPosted={onChanged}
+                />
               )}
               <Tabs defaultValue="capture">
                 <TabsList className="mb-5 w-full" aria-label="Select details">
@@ -130,7 +137,12 @@ export function SelectDetails({
                   <CaptureEditor key={select.id} selectId={select.id} onSaved={changed} />
                 </TabsContent>
                 <TabsContent value="caption" forceMount className="data-[state=inactive]:hidden">
-                  <SelectCaption key={select.id} selectId={select.id} refresh={version} />
+                  <SelectCaption
+                    key={select.id}
+                    selectId={select.id}
+                    refresh={version}
+                    onSaved={() => setCaptionVersion((n) => n + 1)}
+                  />
                 </TabsContent>
                 <TabsContent value="file" className="flex flex-col items-start gap-5">
                   <p className="font-mono text-sm">

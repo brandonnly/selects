@@ -1245,6 +1245,25 @@ describe("publishing", () => {
       expect(attention?.problems.join(" ")).toContain("2,200");
     });
 
+    test("is passed over when its own caption dates from before its location was hidden", async () => {
+      const { scheduler, publisher, captionStore, captures } = await setup();
+      const hidden = await addSelect("portrait");
+      const good = await addSelect("landscape");
+      captionStore.setOverride(hidden, { caption: "Low tide.", altText: null });
+      scheduler.setQueue([hidden, good]);
+      scheduler.setSchedule({ slots: [everyDay("12:00")], timeZone: "UTC", graceMinutes: 120 });
+      expect(scheduler.upcoming()[0]?.selectId).toBe(hidden);
+      captures.save(hidden, { edits: {}, locationHidden: true });
+      await runUntil(scheduler, publisher, "2026-11-13T12:30:00Z");
+      expect(postedSelects(publisher)).toEqual([good]);
+      expect(scheduler.queue()).toEqual([hidden]);
+      expect(scheduler.attention()[0]?.problems.join(" ")).toContain("save it again");
+
+      captionStore.setOverride(hidden, { caption: "Low tide.", altText: null }, false);
+      scheduler.refresh();
+      expect(scheduler.attention()).toEqual([]);
+    });
+
     test("is passed over in the pool for the next candidate", async () => {
       const { scheduler, publisher, captionStore } = await setup();
       const bad = await addSelect("portrait");

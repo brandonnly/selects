@@ -205,11 +205,36 @@ export function createCaptures({ db, library, zones }: { db: Database; library: 
       return select === undefined ? undefined : view(select);
     },
 
+    /**
+     * Every place known for a select whose location is not published: the file's, the edited one, and
+     * those typed for it before. Undefined when it is published, and empty when it never had
+     * coordinates. Only to compare text with: never published, shown or logged.
+     */
+    privatePlaces(id: string): Point[] | undefined {
+      const select = library.get(id);
+      if (select === undefined) return undefined;
+      const { file, edited, published } = view(select);
+      if (published.latitude !== null && published.longitude !== null) return undefined;
+      const past = db
+        .query<Point, [string]>("SELECT latitude, longitude FROM past_coordinates WHERE select_id = ?")
+        .all(id);
+      return [file, edited, ...past].flatMap(({ latitude, longitude }) =>
+        latitude === null || longitude === null ? [] : [{ latitude, longitude }],
+      );
+    },
+
     /** Replaces a select's edits and location switch. Undefined when there is no such select. */
     save(id: string, change: { edits: CaptureEdits; locationHidden: boolean }): CaptureView | undefined {
       const select = library.get(id);
       if (select === undefined) return undefined;
       db.transaction(() => {
+        const before = editsOf(id).coordinates;
+        const after = change.edits.coordinates;
+        if (before && (before.latitude !== after?.latitude || before.longitude !== after?.longitude)) {
+          db.query(
+            "INSERT OR IGNORE INTO past_coordinates (select_id, latitude, longitude) VALUES (?, ?, ?)",
+          ).run(id, before.latitude, before.longitude);
+        }
         db.query("DELETE FROM capture_edits WHERE select_id = ?").run(id);
         for (const field of EDITABLE_FIELDS) {
           const value = change.edits[field];
