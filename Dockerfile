@@ -71,10 +71,14 @@ EXPOSE 3000
 # The base image's user, uid and gid 1000. On Unraid the template runs it as 99:100 instead.
 USER bun
 
-# Bun has no curl to lean on; it asks the server itself. /api/health answers without the
-# optional password, saying only whether the app is up.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+# The image has no curl, and bash is far lighter to start than Bun. /api/health answers without
+# the optional password, saying only whether the app is up.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
+  CMD ["bash", "-c", "\
+    exec 3<>/dev/tcp/127.0.0.1/${PORT:-3000} \
+    && printf 'GET /api/health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 \
+    && read -r -t 4 _ status _ <&3 \
+    && [[ $status = 200 ]]"]
 
 # Exec form with Bun as PID 1, so SIGTERM reaches the server, which finishes requests in flight
 # and closes the database before it exits.

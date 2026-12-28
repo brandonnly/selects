@@ -27,7 +27,12 @@ behind the optional password, and how the arm64 image is built and checked.
   the folder cannot be written.
 - **Fake mode stays the default.** The image leaves `INSTAGRAM_API` unset.
 - **Bun is PID 1**, started in exec form, so `docker stop`'s SIGTERM reaches the server's own
-  shutdown. The health check runs `bun -e` against `/api/health`: the image has no curl.
+  shutdown.
+- **The health check is bash asking `/api/health` over `/dev/tcp`**: the image has no curl, and
+  bash is far lighter to start than Bun. `--start-interval` has Docker 25 and later check every
+  second while the container starts, so a proxy that waits for a healthy container sends to it
+  about a second after a start or an update. Docker 24 and earlier ignore it and check first
+  after 30 seconds.
 - **Behind the password, three things answer without a session**, all reads: `/api/health`,
   which then says only `{"status": "ok"}` or `{"status": "error"}` (the version and schema stay
   behind the password), and the web manifest and icons copied from `brand/favicon`, which
@@ -50,6 +55,8 @@ behind the optional password, and how the arm64 image is built and checked.
   test stays published under its version.
 - Bun installs Elysia's optional peer dependencies, TypeScript and type packages the server never
   runs. The Dockerfile removes them by name, so if an upgrade renames one, the image only grows.
+- Building the image takes BuildKit or Podman 5.1 and later: older Podman refuses
+  `--start-interval`. The published image runs on any of them.
 - A host folder mounted at `/data` must be writable by the container's user; a named volume
   needs nothing.
 - Installing on iOS uses `apple-touch-icon.png`; the manifest's dark theme color is not
