@@ -162,6 +162,12 @@ export function move<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
+export function backInPool<T extends { addedAt: string }>(pool: readonly T[], select: T): T[] {
+  const newer = pool.findIndex((other) => other.addedAt > select.addedAt);
+  const at = newer < 0 ? pool.length : newer;
+  return [...pool.slice(0, at), select, ...pool.slice(at)];
+}
+
 /** A slot's time, in the install's timezone: "Fri 13 Nov, 18:30". */
 export function slotTime(at: number, timeZone: string, locale?: string): string {
   const parts = new Intl.DateTimeFormat(locale, {

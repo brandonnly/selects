@@ -12,7 +12,6 @@ declare module "opentype.js" {
   }
 
   export interface Glyph {
-    index: number;
     /** In font units. */
     advanceWidth?: number;
     getPath(x: number, y: number, fontSize: number): Path;

@@ -10,17 +10,22 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
+import { copyFile, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { type Clock, MINUTE, systemClock } from "./clock";
 import { createFailureLog } from "./failure-log";
 import {
   type CaptureData,
   EXTENSIONS,
+  endsLikeWholePhoto,
   type Format,
   hashDistance,
+  hasLongZeroRun,
   identifyPhoto,
   inspectPhoto,
   MIME_TYPES,
   type Photo,
+  sha256,
   writeThumbnail,
 } from "./photo";
 
@@ -72,16 +77,21 @@ export type IngestOptions = {
 
 type Match = { fileName: string; selectId: string | null };
 
+/** Lets the sender tell a photo it has just added, whose answer was lost, from an older one. */
+export type EarlierUpload = { select: Select; addedMsAgo: number };
+
 export type IngestResult =
   | { status: "added"; select: Select }
   | { status: "unsupported" }
   | { status: "duplicate"; match: Match; markedPosted: boolean }
   | { status: "reexport"; match: Match };
 
+type DuplicateUpload = { status: "duplicate"; message: string };
+
 export type UploadResult =
   | { status: "added"; select: Select }
   | { status: "unsupported"; message: string }
-  | { status: "duplicate"; message: string }
+  | (DuplicateUpload & { earlier?: EarlierUpload })
   | { status: "reexport"; rejection: Rejection };
 
 export type AcceptResult = IngestResult | { status: "not-found" } | { status: "gone" };
@@ -96,6 +106,9 @@ const UNSUPPORTED = "Not a JPEG, PNG or TIFF.";
 
 /** A file in the inbox modified more recently than this may still be copying in. */
 const INBOX_SETTLE_MS = 10_000;
+
+const INBOX_DOUBT_MS = MINUTE;
+const INBOX_RETRY_MS = 2 * MINUTE;
 
 export type ScanResult = { added: number; rejected: number };
 
@@ -148,11 +161,13 @@ export function createLibrary({
   db,
   dataDir,
   inboxSettleMs = INBOX_SETTLE_MS,
+  clock = systemClock,
 }: {
   db: Database;
   dataDir: string;
   /** How long an inbox file must have gone unchanged before it is taken. */
   inboxSettleMs?: number;
+  clock?: Pick<Clock, "now">;
 }) {
   const dirs = {
     originals: join(dataDir, "originals"),
@@ -237,7 +252,7 @@ export function createLibrary({
     const original = originalPath({ id, format: photo.format });
     try {
       await writeThumbnail(path, thumbnailPath(id));
-      copyFileSync(path, original);
+      await copyFile(path, original);
       // The copy must be the file that was inspected, not one that replaced it meanwhile.
       if (!sameFile(inspected, statSync(path)) || statSync(original).size !== photo.bytes) {
         throw new Error("The file changed while it was being read");
@@ -313,32 +328,57 @@ export function createLibrary({
     return toRejection(saved);
   }
 
-  /** Inbox files that could not be processed. They are tried again on every scan. */
+  /** Inbox files that could not be added, or could not be moved out once they were. */
   const stuck = createFailureLog({
     failed: (count, reason) =>
       count === 1
-        ? `An inbox file could not be processed and was left in place (${reason}).`
-        : `${count} inbox files could not be processed and were left in place (${reason}).`,
-    over: "The inbox files that could not be processed have now been processed or removed.",
+        ? `An inbox file could not be added or moved out, and was left in place (${reason}).`
+        : `${count} inbox files could not be added or moved out, and were left in place (${reason}).`,
+    over: "The inbox files that could not be added or moved out have now been dealt with or removed.",
   });
+  const failedFiles = new Map<string, { file: Stats | undefined; retryAt: number }>();
+  const doubtedAtChange = new Map<string, number>();
 
-  async function scanInboxNow(): Promise<ScanResult> {
+  async function scanInboxNow({ everything }: { everything: boolean }): Promise<ScanResult> {
     mkdirSync(dirs.rejected, { recursive: true });
     const result: ScanResult = { added: 0, rejected: 0 };
-    const settled = Date.now() - inboxSettleMs;
+    const now = clock.now();
+    const settled = now - inboxSettleMs;
     const files = readdirSync(dirs.inbox, { withFileTypes: true }).filter(
       (entry) => entry.isFile() && !entry.name.startsWith("."),
     );
-    stuck.keepOnly(files.map((entry) => entry.name));
+    const names = new Set(files.map((entry) => entry.name));
+    stuck.keepOnly(names);
+    for (const remembered of [failedFiles, doubtedAtChange]) {
+      for (const name of remembered.keys()) if (!names.has(name)) remembered.delete(name);
+    }
     for (const entry of files) {
       const path = join(dirs.inbox, entry.name);
+      let tried: Stats | undefined;
       // One file that fails stays for the next scan and never holds up the rest.
       try {
         // The change time, which every write moves and no copier can set: a file still being
         // written is left alone even when the copier kept the photo's old modified time.
-        if (inboxSettleMs > 0 && statSync(path).ctimeMs > settled) continue;
+        const file = await stat(path);
+        tried = file;
+        const failed = failedFiles.get(entry.name);
+        if (!everything && failed?.file && sameFile(failed.file, file) && now < failed.retryAt) continue;
+        if (inboxSettleMs > 0 && file.ctimeMs > settled) continue;
+        const inDoubt = !everything && file.ctimeMs > now - INBOX_DOUBT_MS;
+        if (inDoubt) {
+          const hasHole = file.blocks * 512 < file.size;
+          if (hasHole || doubtedAtChange.get(entry.name) === file.ctimeMs) continue;
+          if (!endsLikeWholePhoto(path, file.size) || (await hasLongZeroRun(path))) {
+            doubtedAtChange.set(entry.name, file.ctimeMs);
+            continue;
+          }
+        }
 
         const ingested = await ingest(path, { fileName: entry.name, source: "inbox" });
+        if (inDoubt && ingested.status === "unsupported") {
+          doubtedAtChange.set(entry.name, file.ctimeMs);
+          continue;
+        }
         if (ingested.status === "added") {
           result.added++;
           stuck.ended(entry.name);
@@ -361,16 +401,47 @@ export function createLibrary({
         stuck.ended(entry.name);
       } catch (error) {
         stuck.failed(entry.name, errorKind(error));
+        failedFiles.set(entry.name, { file: tried, retryAt: clock.now() + INBOX_RETRY_MS });
       }
     }
     stuck.say();
     return result;
   }
 
+  let looking: Promise<ScanResult> | undefined;
   let scanning: Promise<ScanResult> | undefined;
+
+  /** The upload that added the select a duplicate matches, when it had the same name. */
+  function earlierUpload(match: Match, fileName: string): { earlier: EarlierUpload } | undefined {
+    const found = match.selectId === null ? null : selectRow(match.selectId);
+    if (found === null || found.source !== "upload" || found.file_name !== fileName) return undefined;
+    return { earlier: { select: toSelect(found), addedMsAgo: Date.now() - Date.parse(found.added_at) } };
+  }
+
+  /** The rejection already holding this very upload: it arrives again when its answer was lost. */
+  async function heldAlready(
+    path: string,
+    options: { fileName: string; alreadyPosted: boolean },
+  ): Promise<Rejection | undefined> {
+    const held = db
+      .query<RejectionRow, [string, 0 | 1]>(
+        `SELECT * FROM rejections WHERE source = 'upload' AND reason = 'reexport'
+           AND file_name = ? AND already_posted = ?`,
+      )
+      .all(options.fileName, options.alreadyPosted ? 1 : 0);
+    for (const row of held) {
+      if (row.stored_path !== null && (await sameBytes(path, row.stored_path))) return toRejection(row);
+    }
+    return undefined;
+  }
 
   return {
     ingest,
+
+    /** Settles once the photo being added has been added or refused. */
+    settled(): Promise<void> {
+      return serially(async () => {});
+    },
 
     /** The folder watched for new files. */
     inboxDir: dirs.inbox,
@@ -378,13 +449,26 @@ export function createLibrary({
     /**
      * Ingests every file in the inbox, moving refused ones to `inbox/rejected/`. Hidden files,
      * folders and files modified in the last few seconds are left alone. A scan asked for while
-     * one runs shares its result.
+     * one runs shares its result; one asked for during a look follows it and counts what it did.
      */
     scanInbox(): Promise<ScanResult> {
-      scanning ??= scanInboxNow().finally(() => {
+      const before = looking?.catch(() => undefined);
+      scanning ??= (async () => {
+        const seen = await before;
+        const { added, rejected } = await scanInboxNow({ everything: true });
+        return { added: added + (seen?.added ?? 0), rejected: rejected + (seen?.rejected ?? 0) };
+      })().finally(() => {
         scanning = undefined;
       });
       return scanning;
+    },
+
+    async lookInInbox(): Promise<ScanResult | undefined> {
+      if (scanning !== undefined || looking !== undefined) return undefined;
+      looking = scanInboxNow({ everything: false }).finally(() => {
+        looking = undefined;
+      });
+      return looking;
     },
 
     /**
@@ -404,29 +488,47 @@ export function createLibrary({
           return { status: "unsupported", message: UNSUPPORTED };
         case "duplicate":
           return {
-            status: "duplicate",
-            message: result.markedPosted
-              ? `${duplicateMessage(result.match)} Marked as already posted.`
-              : duplicateMessage(result.match),
+            ...duplicateUpload(result.match, result.markedPosted),
+            ...earlierUpload(result.match, options.fileName),
           };
-        case "reexport": {
-          mkdirSync(dirs.held, { recursive: true });
-          const held = join(dirs.held, randomUUID());
-          moveFile(path, held);
-          try {
-            const rejection = recordRejection(
-              { ...options, source: "upload", storedPath: held },
-              "reexport",
-              result.match,
-            );
-            return { status: "reexport", rejection };
-          } catch (error) {
-            // Unrecorded, a held file could never be reviewed.
-            rmSync(held, { force: true });
-            throw error;
-          }
-        }
+        case "reexport":
+          return serially(async () => {
+            const already = await heldAlready(path, options);
+            if (already !== undefined) return { status: "reexport", rejection: already };
+            mkdirSync(dirs.held, { recursive: true });
+            const held = join(dirs.held, randomUUID());
+            moveFile(path, held);
+            try {
+              const rejection = recordRejection(
+                { ...options, source: "upload", storedPath: held },
+                "reexport",
+                result.match,
+              );
+              return { status: "reexport", rejection };
+            } catch (error) {
+              // Unrecorded, a held file could never be reviewed.
+              rmSync(held, { force: true });
+              throw error;
+            }
+          });
       }
+    },
+
+    /** Does and answers what uploading a duplicate with this SHA-256 would, or nothing when it is new. */
+    knownUpload(
+      sha256: string,
+      alreadyPosted: boolean,
+    ): (DuplicateUpload & { selectId: string | null }) | undefined {
+      const found = db
+        .query<{ file_name: string; select_id: string | null }, [string]>(
+          "SELECT file_name, select_id FROM fingerprints WHERE sha256 = ?",
+        )
+        .get(sha256);
+      if (found === null) return undefined;
+      const markedPosted = alreadyPosted && found.select_id !== null;
+      if (markedPosted) db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(found.select_id);
+      const match = { fileName: found.file_name, selectId: found.select_id };
+      return { ...duplicateUpload(match, markedPosted), selectId: match.selectId };
     },
 
     /** Every select, newest first. */
@@ -468,6 +570,14 @@ export function createLibrary({
       return found === null ? undefined : toSelect(found);
     },
 
+    /** The selects with these IDs, in no set order, in one statement however many there are. */
+    getAll(ids: readonly string[]): Select[] {
+      return db
+        .query<SelectRow, [string]>(`${SELECT_WITH_POST} WHERE id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(ids))
+        .map(toSelect);
+    },
+
     original(id: string): { path: string; type: string } | undefined {
       const found = selectRow(id);
       return found === null ? undefined : { path: originalPath(found), type: MIME_TYPES[found.format] };
@@ -485,6 +595,14 @@ export function createLibrary({
       rmSync(originalPath(found), { force: true });
       rmSync(thumbnailPath(id), { force: true });
       return true;
+    },
+
+    newest(): { select: string | null; rejection: string | null } {
+      const first = (sql: string) => db.query<{ id: string }, []>(sql).get()?.id ?? null;
+      return {
+        select: first("SELECT id FROM selects ORDER BY added_at DESC, rowid DESC LIMIT 1"),
+        rejection: first("SELECT id FROM rejections ORDER BY rejected_at DESC, rowid DESC LIMIT 1"),
+      };
     },
 
     /** Files refused at ingest, newest first. */
@@ -612,6 +730,11 @@ export function duplicateMessage(match: Match) {
   return `Already added as ${matchName(match)}.`;
 }
 
+function duplicateUpload(match: Match, markedPosted: boolean): DuplicateUpload {
+  const message = duplicateMessage(match);
+  return { status: "duplicate", message: markedPosted ? `${message} Marked as already posted.` : message };
+}
+
 function reexportMessage(match: Match) {
   return `Looks like a re-export of ${matchName(match)}: the same picture, taken at the same moment.`;
 }
@@ -625,6 +748,11 @@ function sameFile(then: Stats, now: Stats | undefined): boolean {
     now.mtimeMs === then.mtimeMs &&
     now.ctimeMs === then.ctimeMs
   );
+}
+
+async function sameBytes(a: string, b: string): Promise<boolean> {
+  if (!existsSync(b) || statSync(a).size !== statSync(b).size) return false;
+  return (await sha256(a)) === (await sha256(b));
 }
 
 /** What went wrong, without the message: a filesystem error's message carries the photo's path. */

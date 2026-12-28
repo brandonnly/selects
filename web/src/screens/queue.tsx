@@ -1,6 +1,6 @@
 import type { Run, Select } from "@selects/server";
 import { CalendarDays, Plus, RotateCcw, Shuffle, SkipForward, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { api } from "@/api";
@@ -15,15 +15,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { problemsIn } from "@/lib/autosave";
 import { createFreshness, type Freshness, track } from "@/lib/freshness";
 import { pollWhileVisible } from "@/lib/polling";
-import { createSaves } from "@/lib/saves";
-import { describeRun, move, slotTime } from "@/lib/schedule";
+import { createQueueSync, type QueueView } from "@/lib/queue-sync";
+import { backInPool, describeRun, move, slotTime } from "@/lib/schedule";
 import { Screen } from "./screen";
 
 /** How often next up and recent slots are checked again: the schedule runs every half minute. */
 const POLL_MS = 30_000;
 
 type ScheduleView = NonNullable<Awaited<ReturnType<typeof api.schedule.get>>["data"]>;
-type QueueView = { queue: Select[]; pool: Select[] };
 
 export function QueueScreen() {
   const [view, setView] = useState<ScheduleView | undefined>();
@@ -60,67 +59,42 @@ export function QueueScreen() {
   );
 
   // Queue changes go one after another, and one that a newer change has replaced is not sent: each
-  // save holds the whole queue. Only the answer to the latest is shown. A read is shown only if no
-  // change was started or waiting while it ran, and no read that began after it has been shown: an
-  // older read never replaces a newer queue.
-  const [saves] = useState(createSaves);
-  const reads = useRef(0);
-  const shownRead = useRef(0);
-  const loadQueue = useCallback(async () => {
-    const mine = saves.started();
-    const quiet = () => mine === saves.started() && saves.waiting() === 0;
-    if (!quiet()) return;
-    const read = ++reads.current;
-    let failed = true;
-    try {
-      const { data, error } = await api.queue.get();
-      if (data && quiet() && read > shownRead.current) {
-        shownRead.current = read;
-        setQueue(data);
-      }
-      failed = error !== null;
-    } catch {}
-    // How a read went says nothing about now once a later one has been shown.
-    if (read >= shownRead.current) setLoadError((current) => ({ ...current, queue: failed }));
-  }, [saves]);
+  // save holds the whole queue. An older read never replaces a newer queue.
+  const [sync] = useState(() =>
+    createQueueSync({
+      read: () => api.queue.get(),
+      // Next up changes with the queue: a schedule read overlapping it is not shown.
+      save: async (selectIds) => {
+        const { answer } = await track(fresh, () =>
+          api.queue.put({ selectIds }, { query: { answer: "ids" } }),
+        );
+        return answer;
+      },
+      show: setQueue,
+      showLoadFailed: (failed) => setLoadError((current) => ({ ...current, queue: failed })),
+      showSaveFailed: setQueueError,
+      onAnswer: () => void loadSchedule(),
+    }),
+  );
   const retry = () => {
     void loadSchedule();
-    void loadQueue();
+    void sync.load();
   };
 
   useEffect(() => {
     void loadSchedule();
-    void loadQueue();
+    void sync.load();
     return pollWhileVisible(() => {
       void loadSchedule();
-      void loadQueue();
+      void sync.load();
     }, POLL_MS);
-  }, [loadSchedule, loadQueue]);
+  }, [loadSchedule, sync]);
 
-  const changeQueue = (next: QueueView) => {
-    setQueue(next);
-    const selectIds = next.queue.map((select) => select.id);
-    void saves.save(
-      // Next up changes with the queue: a schedule read overlapping it is not shown.
-      () => track(fresh, () => api.queue.put({ selectIds })),
-      ({ answer: { data, error } }) => {
-        setQueueError(error !== null);
-        if (data) setQueue(data);
-        void loadSchedule();
-      },
-      () => setQueueError(true),
-    );
-  };
-
-  const nextUp = useMemo(
-    () =>
-      new Set(
-        (view?.upcoming ?? [])
-          .filter((run) => run.state === "planned" && run.selectId !== null)
-          .map((run) => run.selectId as string),
-      ),
-    [view],
-  );
+  const planned = (view?.upcoming ?? [])
+    .filter((run) => run.state === "planned" && run.selectId !== null)
+    .map((run) => run.selectId)
+    .join(" ");
+  const nextUp = useMemo(() => new Set(planned.split(" ")), [planned]);
 
   return (
     <Screen title="Queue" hideTitle={view !== undefined}>
@@ -191,23 +165,25 @@ export function QueueScreen() {
                 </p>
               )}
               {queue.queue.length > 0 && (
-                <QueueList
+                <StillQueueList
+                  view={queue}
                   selects={queue.queue}
                   nextUp={nextUp}
-                  onMove={(from, to) => changeQueue({ ...queue, queue: move(queue.queue, from, to) })}
+                  onMove={(from, to) => sync.change({ ...queue, queue: move(queue.queue, from, to) })}
                   onRemove={(id) => {
                     const removed = queue.queue.find((select) => select.id === id);
-                    changeQueue({
+                    sync.change({
                       queue: queue.queue.filter((select) => select.id !== id),
-                      pool: removed === undefined ? queue.pool : [removed, ...queue.pool],
+                      pool: removed === undefined ? queue.pool : backInPool(queue.pool, removed),
                     });
                   }}
                 />
               )}
-              <Pool
+              <StillPool
+                view={queue}
                 pool={queue.pool}
                 onAdd={(select) =>
-                  changeQueue({
+                  sync.change({
                     queue: [...queue.queue, select],
                     pool: queue.pool.filter((other) => other.id !== select.id),
                   })
@@ -608,6 +584,7 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
     }
   };
 
+  const held = view.attention.some((item) => item.heldUntil !== null);
   return (
     <section aria-labelledby="attention" className="flex flex-col gap-3">
       <h2 id="attention" className="section-title text-destructive">
@@ -617,8 +594,9 @@ function Attention({ view, fresh, onAnswer }: { view: ScheduleView; fresh: Fresh
         Slots pass over these selects until you fix them in the{" "}
         <Link to="/library" className="underline underline-offset-4">
           Library
-        </Link>{" "}
-        or a hold ends. They keep their place. Post now still works.
+        </Link>
+        {held && " or a hold ends"}. They keep their place.
+        {held && " Post now still works for one that is only on hold."}
       </p>
       <ul className="flex flex-col gap-2 text-sm">
         {view.attention.map((item) => (
@@ -711,3 +689,12 @@ function Mount({ node }: { node: HTMLElement }) {
   }, [node]);
   return <div ref={host} />;
 }
+
+type OfQueue = { view: QueueView; nextUp?: ReadonlySet<string> };
+const sameQueue = (before: OfQueue, now: OfQueue) => before.view === now.view && before.nextUp === now.nextUp;
+// A new handler alone draws nothing: the handlers read `view` and nothing else that changes.
+const StillQueueList = memo(
+  (props: ComponentProps<typeof QueueList> & OfQueue) => <QueueList {...props} />,
+  sameQueue,
+);
+const StillPool = memo((props: ComponentProps<typeof Pool> & OfQueue) => <Pool {...props} />, sameQueue);

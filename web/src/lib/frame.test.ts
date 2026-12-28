@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { FrameSettings } from "@selects/server";
-import { debounce, previewUrl } from "./frame";
+import { debounce, loadImage, previewUrl } from "./frame";
 
 const settings: FrameSettings = {
   border: 96,
@@ -42,6 +42,52 @@ describe("previewUrl", () => {
     );
 
     expect(url.searchParams.get("fields")).toBe("");
+  });
+});
+
+describe("loadImage", () => {
+  class FakeImage {
+    src = "";
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() {
+      images.push(this);
+    }
+  }
+  const images: FakeImage[] = [];
+  const before = globalThis.Image;
+  beforeEach(() => {
+    images.length = 0;
+    globalThis.Image = FakeImage as unknown as typeof Image;
+  });
+  afterEach(() => {
+    globalThis.Image = before;
+  });
+
+  test("tells when the picture has loaded or failed", () => {
+    const told: string[] = [];
+    loadImage(
+      "/a",
+      () => told.push("loaded"),
+      () => told.push("failed"),
+    );
+
+    expect(images[0]?.src).toBe("/a");
+    images[0]?.onload?.();
+    images[0]?.onerror?.();
+    expect(told).toEqual(["loaded", "failed"]);
+  });
+
+  test("given up on, drops the request and tells nothing", () => {
+    const cancel = loadImage(
+      "/a",
+      () => {},
+      () => {},
+    );
+    cancel();
+
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({ src: "", onload: null, onerror: null });
   });
 });
 
