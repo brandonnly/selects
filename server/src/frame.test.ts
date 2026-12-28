@@ -340,6 +340,43 @@ describe("frame settings", () => {
   });
 });
 
+describe("a draft", () => {
+  const difference = (a: Pixels, b: Pixels) =>
+    a.data.reduce((sum, value, i) => sum + Math.abs(value - (b.data[i] ?? 0)), 0) / a.data.length;
+
+  test.each<[FixtureName, Partial<FrameSettings>]>([
+    ["portrait", {}],
+    ["landscape", { border: 100, color: "dark" }],
+    ["square", { border: 0 }],
+    ["rotated", { border: 240, typeface: "inter" }],
+    ["wideGamut", { border: 44 }],
+  ])("of %s looks as it will be published, with nothing moved", async (name, change) => {
+    const one = await source(name);
+    const shared = renderer();
+    const jpeg = await shared.render(one, settings(change), { width: 720, draft: true });
+    const draft = await pixels(jpeg);
+    const exact = await pixels(await shared.render(one, settings(change), { width: 720 }));
+
+    expect([draft.width, draft.height]).toEqual([720, 900]);
+    expect(difference(draft, exact)).toBeLessThan(1);
+    const background = [...exact.data.subarray(0, 3)];
+    const [a, b] = [inkBox(draft, background), inkBox(exact, background)];
+    for (const side of ["left", "right", "top", "bottom"] as const) {
+      expect(Math.abs(a[side] - b[side])).toBeLessThanOrEqual(1);
+    }
+    expect(jpegMarkers(jpeg).filter((m) => m >= 0xe1 && m <= 0xef)).toEqual([]);
+  });
+
+  test("wider than a preview is the published frame", async () => {
+    const one = await source("portrait");
+    const shared = renderer();
+    for (const width of [undefined, 1000]) {
+      const draft = await shared.render(one, settings(), { width, draft: true });
+      expect(draft.equals(await shared.render(one, settings(), { width }))).toBe(true);
+    }
+  });
+});
+
 describe("photos and text at the edges", () => {
   test("a sliver of a photo still renders", async () => {
     const path = join(dir, "sliver.png");
