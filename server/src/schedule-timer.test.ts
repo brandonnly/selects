@@ -35,6 +35,7 @@ beforeEach(() => {
   jest.useFakeTimers({ now: NOON - HOUR });
   dataDir = mkdtempSync(join(tmpdir(), "selects-schedule-timer-"));
   db = openDatabase(dataDir, migrations);
+  db.run("PRAGMA synchronous = OFF");
   clockMoved = 0;
   posted = [];
   hold = undefined;
@@ -136,12 +137,11 @@ describe("a slot that comes due between two intervals", () => {
 
   test("posts once a day, day after day", async () => {
     const scheduler = setup([daily("12:00")]);
-    setNow(NOON - 47_000);
-    start(scheduler);
-    await pass(5 * MINUTE, 1000);
-    for (let day = 0; day < 2; day++) {
-      await pass(DAY - 10 * MINUTE, 5 * MINUTE);
+    for (let day = 0; day < 3; day++) {
+      setNow(NOON + day * DAY - 5 * MINUTE - 17_000);
+      const stop = start(scheduler);
       await pass(10 * MINUTE, 1000);
+      stop();
     }
     expect(times()).toEqual([
       "2026-11-13T12:00:00.000Z",
