@@ -377,6 +377,11 @@ function createRoutes(
       lib.dismissRejection(params.id) ? status(204) : status(404, notFound),
     )
     .post(
+      "/api/uploads/known",
+      ({ body }) => lib.knownUpload(body.sha256, body.alreadyPosted) ?? { status: "unknown" as const },
+      { body: t.Object({ sha256: t.String({ pattern: "^[0-9a-f]{64}$" }), alreadyPosted: t.Boolean() }) },
+    )
+    .post(
       "/api/uploads",
       async ({ request, query, status }) => {
         // A browser sends this type across sites only after asking, and nothing here says yes.

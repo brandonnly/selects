@@ -296,6 +296,136 @@ describe("duplicates", () => {
   });
 });
 
+describe("asking whether a file is known before sending it", () => {
+  const sha256 = (name: FixtureName) =>
+    new Bun.CryptoHasher("sha256").update(readFileSync(fixtures[name])).digest("hex");
+  const ask = (body: unknown, headers: Record<string, string> = {}) =>
+    request("/api/uploads/known", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  const contents = () =>
+    ["selects", "fingerprints", "rejections"].map((table) => db.query(`SELECT * FROM ${table}`).all());
+
+  test("answers a known file as an upload of it does, and changes the same", async () => {
+    const { select } = await json(await upload("portrait"));
+    await upload("square");
+
+    for (const alreadyPosted of [false, true]) {
+      const answer = await json(await ask({ sha256: sha256("portrait"), alreadyPosted }));
+      const afterAsking = contents();
+      expect(answer).toEqual({
+        ...(await json(await upload("portrait", { alreadyPosted }))),
+        selectId: select.id,
+      });
+      expect(contents()).toEqual(afterAsking);
+      expect((await library()).map((one) => [one.fileName, one.alreadyPosted])).toEqual([
+        ["square.png", false],
+        ["portrait.jpg", alreadyPosted],
+      ]);
+    }
+
+    await request(`/api/selects/${select.id}`, { method: "DELETE" });
+    for (const alreadyPosted of [false, true]) {
+      const answer = await json(await ask({ sha256: sha256("portrait"), alreadyPosted }));
+      expect(answer).toEqual({
+        status: "duplicate",
+        message: "Already added as portrait.jpg, since deleted.",
+        selectId: null,
+      });
+      expect(answer).toMatchObject(await json(await upload("portrait", { alreadyPosted })));
+    }
+  });
+
+  test("keeps nothing of an upload that is stopped partway", async () => {
+    const stopped = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(readFileSync(fixtures.portrait).subarray(0, 5000)));
+      },
+      pull: () => Promise.reject(new Error("aborted")),
+    });
+
+    const response = await request("/api/uploads?name=portrait.jpg", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: stopped,
+    });
+
+    expect(response.ok).toBe(false);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
+    expect(contents()).toEqual([[], [], []]);
+    expect((await upload("portrait")).status).toBe(201);
+  });
+
+  test("knows no new file, nor a likely re-export, and changes nothing", async () => {
+    await upload("portrait");
+    const before = contents();
+
+    for (const name of ["square", "portraitReexport"] as const) {
+      const response = await ask({ sha256: sha256(name), alreadyPosted: true });
+      expect(response.status).toBe(200);
+      expect(await json(response)).toEqual({ status: "unknown" });
+    }
+    expect(contents()).toEqual(before);
+  });
+
+  test("takes only a whole SHA-256 in lowercase hex", async () => {
+    await upload("portrait");
+    const known = sha256("portrait");
+    const before = contents();
+
+    const refused = [
+      known.slice(0, 63),
+      `${known}0`,
+      `${known}\n`,
+      known.toUpperCase(),
+      `${known.slice(0, 63)}%`,
+      "",
+      null,
+      [known],
+    ];
+    for (const value of refused) {
+      expect((await ask({ sha256: value, alreadyPosted: true })).status).toBe(422);
+    }
+    expect((await ask({ sha256: known })).status).toBe(422);
+    expect(contents()).toEqual(before);
+  });
+
+  test("is refused from another origin", async () => {
+    await upload("portrait");
+    const before = contents();
+
+    const response = await ask(
+      { sha256: sha256("portrait"), alreadyPosted: true },
+      { "sec-fetch-site": "cross-site" },
+    );
+
+    expect(response.status).toBe(403);
+    expect(contents()).toEqual(before);
+  });
+
+  test("says and changes nothing without the password", async () => {
+    await upload("portrait");
+    const before = contents();
+    app = createApp({
+      config: loadConfig({ DATA_DIR: dataDir, SELECTS_PASSWORD: "correct horse" }),
+      db,
+      webDir: join(dataDir, "no-ui"),
+    });
+
+    const answers = await Promise.all(
+      (["portrait", "square"] as const).map((name) => ask({ sha256: sha256(name), alreadyPosted: true })),
+    );
+
+    for (const answer of answers) {
+      expect(answer.status).toBe(401);
+      expect(await json(answer)).toEqual({ error: "Unauthorized" });
+    }
+    expect(contents()).toEqual(before);
+  });
+});
+
 describe("requests from other sites", () => {
   test("refuses an upload a page on another site could send without asking", async () => {
     const response = await request("/api/uploads?name=x.jpg", {
