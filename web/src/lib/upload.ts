@@ -1,4 +1,5 @@
 import type { Select, UploadResult } from "@selects/server";
+import { recentAnswers } from "./recent-answers";
 import { sha256 } from "./sha256";
 
 export type UploadResponse =
@@ -57,7 +58,10 @@ export async function uploadUnlessKnown(
  * Sends one file to `POST /api/uploads`, reporting progress from 0 to 1. Uses XMLHttpRequest
  * because fetch cannot report upload progress.
  */
-export function uploadFile(
+export const uploadFile: typeof sendFile = (file, options) =>
+  recentAnswers.asChange(() => sendFile(file, options));
+
+function sendFile(
   file: File,
   options: { alreadyPosted: boolean; onProgress: (fraction: number) => void; signal?: AbortSignal },
 ): Promise<UploadResponse> {

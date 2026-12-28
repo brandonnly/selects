@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dropWhenGone } from "@/lib/image";
 import { isBehind, type Listed, withUpload } from "@/lib/library";
 import { pollWhileVisible } from "@/lib/polling";
+import { recentAnswers, useOverdue } from "@/lib/recent-answers";
 import { createResender } from "@/lib/resend";
 import {
   ACCEPTED_FILES,
@@ -40,8 +41,16 @@ const INBOX_POLL_MS = 10_000;
 
 let nextUploadKey = 0;
 
+const NOTHING_LISTED: Listed = { selects: undefined, rejections: [] };
+const lastLibrary = recentAnswers.of<{ listed: Listed; zones: PrivacyZone[] }>(
+  "library",
+  ({ listed }) => (listed.selects?.length ?? 0) + listed.rejections.length,
+);
+
 export function LibraryScreen() {
-  const [{ selects, rejections }, setListed] = useState<Listed>({ selects: undefined, rejections: [] });
+  const [kept] = useState(lastLibrary.last);
+  const [listed, setListed] = useState<Listed>(kept?.listed ?? NOTHING_LISTED);
+  const { selects, rejections } = listed;
   const [loadError, setLoadError] = useState(false);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [alreadyPosted, setAlreadyPosted] = useState(false);
@@ -50,9 +59,10 @@ export function LibraryScreen() {
   });
   const [open, setOpen] = useState<Select | undefined>();
   const [view, setView] = useState<"grid" | "map">("grid");
-  const [zones, setZones] = useState<PrivacyZone[]>([]);
+  const [zones, setZones] = useState<PrivacyZone[]>(kept?.zones ?? []);
   const fileInput = useRef<HTMLInputElement>(null);
   const [runBatch] = useState(() => createBatches(PARALLEL_UPLOADS));
+  const overdue = useOverdue(listed === kept?.listed && !loadError);
   const refreshTurn = useRef(0);
   const refreshing = useRef<number>(undefined);
   /** What uploads answered since the newest refresh began, which its answer may not have. */
@@ -63,6 +73,7 @@ export function LibraryScreen() {
     const turn = ++refreshTurn.current;
     refreshing.current = turn;
     answered.current = [];
+    const read = lastLibrary.startRead();
     try {
       const [library, rejected, privacyZones] = await Promise.all([
         api.selects.get(),
@@ -70,13 +81,20 @@ export function LibraryScreen() {
         api.zones.get(),
       ]);
       if (turn !== refreshTurn.current) return;
+      if (library.data && rejected.data && privacyZones.data) {
+        lastLibrary.keep(read, {
+          listed: { selects: library.data, rejections: rejected.data },
+          zones: privacyZones.data,
+        });
+      }
       const since = answered.current;
-      setListed((listed) =>
-        since.reduce(withUpload, {
+      setListed((shown) => {
+        const listed = library.status === 401 && shown === kept?.listed ? NOTHING_LISTED : shown;
+        return since.reduce(withUpload, {
           selects: library.data ?? listed.selects,
           rejections: rejected.data ?? listed.rejections,
-        }),
-      );
+        });
+      });
       if (privacyZones.data) setZones(privacyZones.data);
       setLoadError(library.error !== null || rejected.error !== null || privacyZones.error !== null);
     } catch {
@@ -84,7 +102,7 @@ export function LibraryScreen() {
     } finally {
       if (refreshing.current === turn) refreshing.current = undefined;
     }
-  }, []);
+  }, [kept]);
 
   useEffect(() => {
     void refresh();
@@ -286,7 +304,7 @@ export function LibraryScreen() {
             </TabsTrigger>
           </TabsList>
         </div>
-        {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
+        {(loadError || overdue) && <p className="text-sm text-destructive">Can't reach the server.</p>}
         {selects?.length === 0 && (
           <p className="bg-muted px-6 py-16 text-center text-sm text-muted-foreground">
             No selects yet. Upload photos, or drop them in the <code>inbox</code> folder of the data folder.
