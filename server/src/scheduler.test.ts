@@ -90,7 +90,6 @@ async function setup(options: Setup = {}) {
     bucket,
     clock,
     mode: "fake",
-    containerPolling: { intervalMs: 1000, limitMs: MINUTE },
     random: () => 0,
   });
   if (options.connect !== false) {

@@ -9,7 +9,7 @@ import { captionRoutes } from "./caption-routes";
 import { createCaptionStore } from "./caption-store";
 import { createCaptures } from "./capture";
 import { captureRoutes } from "./capture-routes";
-import { type Clock, MINUTE, systemClock } from "./clock";
+import { type Clock, systemClock } from "./clock";
 import { createCompress } from "./compress";
 import type { BucketConfig, BucketSettings, Config } from "./config";
 import { databaseStatus } from "./db";
@@ -193,8 +193,6 @@ function createServices({
       notifier.postSettled(outcome);
       notifier.check();
     },
-    // The fake finishes a container at once; only the real API is polled as Meta advises.
-    containerPolling: config.instagram === "fake" ? { intervalMs: 1000, limitMs: MINUTE } : undefined,
   });
   const scheduler = createScheduler({
     db,
