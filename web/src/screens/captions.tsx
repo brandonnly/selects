@@ -2,11 +2,11 @@ import type { CaptionTemplates, LimitCheck, Select } from "@selects/server";
 import { Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
+import { PreviewPicker } from "@/components/preview-picker";
 import { Button } from "@/components/ui/button";
 import { SelectContent, SelectItem, SelectTrigger, Select as TokenSelect } from "@/components/ui/select";
 import { useAutosave, useSettled } from "@/lib/autosave";
 import { insertToken, parseTags } from "@/lib/captions";
-import { PreviewPicker } from "./frame";
 import { Screen } from "./screen";
 
 /** How long a template must stay still before the preview builds and it is saved. */
