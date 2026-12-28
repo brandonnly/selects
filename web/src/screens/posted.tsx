@@ -2,11 +2,13 @@ import type { GalleryPost, GalleryView, Post } from "@selects/server";
 import { ExternalLink } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
+import { DryRunPicture } from "@/components/dry-run-picture";
 import { Button } from "@/components/ui/button";
 import { problemsIn } from "@/lib/autosave";
 import { describeGallery, galleryPolling, postName } from "@/lib/gallery";
 import { pollWhileVisible, untilNextPoll } from "@/lib/polling";
 import { dateTimeFormat, describePost, nextChangeAt } from "@/lib/posts";
+import { recentAnswers, useOverdue } from "@/lib/recent-answers";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
@@ -15,18 +17,27 @@ const POLL_MS = 3000;
 
 type Loaded = { posts: Post[]; dryRuns: Post[]; gallery: GalleryView | undefined };
 
+const lastPosted = recentAnswers.of<Loaded>("posted", ({ posts, dryRuns }) => posts.length + dryRuns.length);
+
 export function PostedScreen() {
-  const [loaded, setLoaded] = useState<Loaded | undefined>();
+  const [kept] = useState(lastPosted.last);
+  const [loaded, setLoaded] = useState(kept);
   const [loadError, setLoadError] = useState(false);
   const [galleryError, setGalleryError] = useState(false);
+
+  const waiting = kept !== undefined && loaded === kept && !loadError;
+  const overdue = useOverdue(waiting);
 
   // Only the newest load asked for is shown, so a slow poll never undoes what came after it.
   const turn = useRef(0);
   const load = useCallback(async () => {
     const mine = ++turn.current;
+    const read = lastPosted.startRead();
     try {
       const [posts, gallery] = await Promise.all([api.posts.get(), api.gallery.get()]);
       if (mine !== turn.current) return;
+      if (posts.data && gallery.data) lastPosted.keep(read, { ...posts.data, gallery: gallery.data });
+      if (posts.status === 401) setLoaded((shown) => (shown === kept ? undefined : shown));
       // Gallery states that could not be loaded keep the last ones known, and say so.
       if (posts.data)
         setLoaded((before) => ({ ...posts.data, gallery: gallery.data ?? before?.gallery ?? undefined }));
@@ -35,7 +46,7 @@ export function PostedScreen() {
     } catch {
       if (mine === turn.current) setLoadError(true);
     }
-  }, []);
+  }, [kept]);
 
   useEffect(() => {
     void load();
@@ -48,8 +59,9 @@ export function PostedScreen() {
     loaded?.gallery?.availability.available ?? true,
   );
   // When something shown can next change: now, at the next attempt, or at no known time.
-  const dueAt =
-    gallery === "soon"
+  const dueAt = waiting
+    ? undefined
+    : gallery === "soon"
       ? 0
       : (nextChangeAt(loaded?.posts ?? []) ??
         // Selects checks an unconfirmed post with Instagram every few minutes. A failed gallery
@@ -80,8 +92,8 @@ export function PostedScreen() {
         ) : undefined
       }
     >
-      {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
-      {!loadError && galleryError && (
+      {(loadError || overdue) && <p className="text-sm text-destructive">Can't reach the server.</p>}
+      {!loadError && !overdue && galleryError && (
         <p className="text-sm text-destructive">Couldn't load where posts stand in the gallery.</p>
       )}
       <section aria-labelledby="posts" className="flex flex-col gap-3">
@@ -255,7 +267,7 @@ function GalleryState({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs">
           <span className="text-muted-foreground">Gallery: </span>
-          <span data-testid="gallery-state">{label}</span>
+          <span>{label}</span>
         </span>
         {removable && !confirming && (
           <Button
@@ -401,12 +413,7 @@ function DryRunRow({ post, dates }: { post: Post; dates: Intl.DateTimeFormat }) 
   const report = post.report;
   return (
     <li className="flex flex-col gap-6 py-5 sm:flex-row sm:items-start">
-      <img
-        src={`/api/posts/${encodeURIComponent(post.id)}/frame`}
-        alt="The frame this dry run rendered"
-        loading="lazy"
-        className="aspect-[4/5] w-full max-w-40 shrink-0 rounded-sm border bg-muted object-contain"
-      />
+      <DryRunPicture postId={post.id} />
       <div className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
         <span className="text-xs text-muted-foreground">{dates.format(post.createdAt)}</span>
         <p className="whitespace-pre-wrap break-words">{post.caption}</p>

@@ -32,19 +32,23 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   once due, however often the timer fires.
 - **A post is never published twice.** The container ID is stored before Instagram is asked to
   publish it, and the time of that request too. An attempt that finds a container checks its
-  status first: `PUBLISHED` is recorded as published (its link is looked up, best effort),
+  status first: `IN_PROGRESS` after that request is waited on and never replaced,
+  `PUBLISHED` is recorded as published (its link is looked up, best effort),
   `FINISHED` is published again (Instagram publishes a container once), and anything else is
-  dropped for a new one. Containers are polled once a minute for at most five minutes.
+  dropped for a new one. Containers are polled for at most five minutes, on the schedule in
+  [ADR 0015](0015-container-checks.md).
 - **Once publishing was asked for, a post leaves the pool only on a confirmed status.** If the
   retries end without one, the post is `unconfirmed`: its select stays out of the pool, its
   container is checked every ten minutes while the token allows, and the Posted screen asks the
   owner to say "It was posted" (with an optional link) or "It was not posted", which returns the
   select to the pool. A container Instagram shows unpublished ten minutes after the request
   also returns it.
-- **Privacy is checked three times per attempt.** The frame and caption are built from
-  `published(id)`, and the published capture data is taken again before the upload and before
-  the publish call. A change builds both again; a container made under the old rules is never
+- **Privacy is checked four times for each upload.** The frame and caption are built from
+  `published(id)`, and the published capture data is taken again right before the upload, after it
+  and before the publish call. A change builds both again; a container made under the old rules is never
   published, and its frame is deleted from the bucket.
+- **Text written by hand for a select stops a post** when it may give a location that is not
+  published: [ADR 0017](0017-own-text-and-location.md).
 - **The hashtag set is chosen once and stored with the post.**
 - **"Post now" confirms what it shows.** The POST carries the caption, alt text, dry run, mode,
   account and a fingerprint of the frame's inputs, and the server refuses it if any changed. A

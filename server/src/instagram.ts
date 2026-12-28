@@ -68,8 +68,8 @@ export class InstagramError extends Error {
   }
 }
 
-/** Request limits, which Meta says to wait out. 341 is the application's own limit. */
-const RATE_LIMIT_CODES = new Set([4, 9, 17, 32, 341, 613]);
+/** Request limits, which Meta says to wait out. 341 is the application's own limit, 80002 Instagram's. */
+const RATE_LIMIT_CODES = new Set([4, 9, 17, 32, 341, 613, 80002]);
 /** Server errors and download timeouts Meta says to retry. */
 const TRANSIENT_CODES = new Set([-2, -1, 1, 2]);
 /**

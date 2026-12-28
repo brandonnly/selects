@@ -30,14 +30,29 @@ export function createCaptionStore(db: Database) {
       return row === null ? NO_OVERRIDE : { caption: row.caption, altText: row.alt_text };
     },
 
-    setOverride(selectId: string, override: CaptionOverride): CaptionOverride {
+    /**
+     * Whether what was written for the select was last saved while its location was published, so
+     * it may give it. True for text saved before this was kept.
+     */
+    savedPublished(selectId: string): boolean {
+      const row = db
+        .query<{ saved_published: number }, [string]>(
+          "SELECT saved_published FROM select_captions WHERE select_id = ?",
+        )
+        .get(selectId);
+      return row?.saved_published === 1;
+    },
+
+    /** `savedPublished` is false only when its owner knew that the location is not published. */
+    setOverride(selectId: string, override: CaptionOverride, savedPublished = true): CaptionOverride {
       if (override.caption === null && override.altText === null) {
         db.query("DELETE FROM select_captions WHERE select_id = ?").run(selectId);
       } else {
         db.query(
-          `INSERT INTO select_captions (select_id, caption, alt_text) VALUES (?, ?, ?)
-           ON CONFLICT (select_id) DO UPDATE SET caption = excluded.caption, alt_text = excluded.alt_text`,
-        ).run(selectId, override.caption, override.altText);
+          `INSERT INTO select_captions (select_id, caption, alt_text, saved_published) VALUES (?, ?, ?, ?)
+           ON CONFLICT (select_id) DO UPDATE SET caption = excluded.caption, alt_text = excluded.alt_text,
+             saved_published = excluded.saved_published`,
+        ).run(selectId, override.caption, override.altText, savedPublished ? 1 : 0);
       }
       return override;
     },
