@@ -7,6 +7,8 @@ const gzipAsync = promisify(gzip);
 /** A body up to this size fits in one network packet either way. */
 const MIN_BYTES = 1400;
 
+const MAX_INLINE_BYTES = 256 * 1024;
+
 /** Images are left out: they are compressed already, and an original can be 200 MB. */
 const COMPRESSIBLE = new Set([
   "application/json",
@@ -68,7 +70,12 @@ export function createCompress(): Compress {
   };
 }
 
-const gzipBody = async (body: Blob) => new Uint8Array(await gzipAsync(await body.arrayBuffer()));
+/** Photos are decoded on the same worker pool, so a body sent there can wait behind them. */
+async function gzipBody(body: Blob) {
+  const bytes = new Uint8Array(await body.arrayBuffer());
+  if (bytes.byteLength <= MAX_INLINE_BYTES) return Bun.gzipSync(bytes);
+  return new Uint8Array(await gzipAsync(bytes));
+}
 
 /** `gzip;q=0` refuses gzip, and `*` stands for it only when it is not named. */
 export function acceptsGzip(header: string | null): boolean {

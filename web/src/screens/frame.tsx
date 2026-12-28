@@ -10,12 +10,13 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useAutosave, useSettled } from "@/lib/autosave";
-import { previewUrl } from "@/lib/frame";
+import { loadImage, previewUrl } from "@/lib/frame";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
-/** How long settings must stay still before the preview renders and they are saved. */
+/** How long settings must stay still before they are saved. */
 const SETTLE_MS = 350;
+const PREVIEW_SETTLE_MS = 50;
 /** The preview is rendered at half the frame's width: sharp on a phone, quick to make. */
 const PREVIEW_WIDTH = 720;
 
@@ -69,7 +70,7 @@ export function FrameScreen() {
     };
   }, []);
 
-  const settled = useSettled(settings, SETTLE_MS);
+  const settled = useSettled(settings, PREVIEW_SETTLE_MS);
   const save = useAutosave({
     value: settings,
     loaded,
@@ -218,23 +219,15 @@ function Preview({ url, pending, empty }: { url: string | undefined; pending: bo
 
   useEffect(() => {
     if (url === undefined) return;
-    let live = true;
     setState("loading");
-    const image = new Image();
-    image.onload = () => {
-      if (!live) return;
-      setShown(url);
-      setState("ready");
-    };
-    image.onerror = () => {
-      if (live) setState("failed");
-    };
-    image.src = url;
-    return () => {
-      live = false;
-      image.onload = null;
-      image.onerror = null;
-    };
+    return loadImage(
+      url,
+      () => {
+        setShown(url);
+        setState("ready");
+      },
+      () => setState("failed"),
+    );
   }, [url]);
 
   const busy = pending || (url !== undefined && state === "loading");
