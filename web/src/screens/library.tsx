@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dropWhenGone } from "@/lib/image";
 import { type Listed, withUpload } from "@/lib/library";
+import { createResender } from "@/lib/resend";
 import {
   ACCEPTED_FILES,
   type AskKnown,
@@ -25,9 +26,12 @@ type UploadItem = {
   key: number;
   name: string;
   progress: number;
-  state: "waiting" | "uploading" | "reading" | "done";
+  state: "waiting" | "uploading" | "reading" | "disconnected" | "done";
+  lostConnection?: true;
   result?: UploadResponse;
 };
+
+const WAITING_FOR_CONNECTION = "Waiting for the connection";
 
 /** Uploads run this many at a time. */
 const PARALLEL_UPLOADS = 2;
@@ -95,6 +99,7 @@ export function LibraryScreen() {
       ...items,
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
+    const resend = createResender();
     const markPosted = alreadyPosted;
     const listed = selects ?? [];
     const ask: AskKnown = async (sha256, signal) =>
@@ -103,17 +108,22 @@ export function LibraryScreen() {
       batch,
       async ({ file, key }) => {
         update(key, { state: "uploading" });
-        const result = await uploadUnlessKnown(file, {
-          listed,
-          ask,
-          send: (signal) =>
-            uploadFile(file, {
-              alreadyPosted: markPosted,
-              onProgress: (progress) =>
-                update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
-              signal,
+        const result = await resend(
+          file,
+          () =>
+            uploadUnlessKnown(file, {
+              listed,
+              ask,
+              send: (signal) =>
+                uploadFile(file, {
+                  alreadyPosted: markPosted,
+                  onProgress: (progress) =>
+                    update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+                  signal,
+                }),
             }),
-        });
+          () => update(key, { state: "disconnected", lostConnection: true, progress: 0 }),
+        );
         update(key, { state: "done", progress: 1, result });
         answered.current.push(result);
         setListed((listed) => withUpload(listed, result));
@@ -210,6 +220,10 @@ export function LibraryScreen() {
               </Button>
             )}
           </div>
+          <p role="status" className="sr-only">
+            {uploads.some(({ state, lostConnection }) => lostConnection && state !== "done") &&
+              WAITING_FOR_CONNECTION}
+          </p>
           <ul className="flex flex-col divide-y border-t">
             {uploads.map((item) => (
               <UploadRow key={item.key} item={item} />
@@ -364,6 +378,8 @@ function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | 
       return { text: "Uploading", tone: "muted" };
     case "reading":
       return { text: "Reading the file", tone: "muted" };
+    case "disconnected":
+      return { text: WAITING_FOR_CONNECTION, tone: "muted" };
     case "done":
       break;
   }
