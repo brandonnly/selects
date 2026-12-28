@@ -9,7 +9,7 @@ import { captionRoutes } from "./caption-routes";
 import { createCaptionStore } from "./caption-store";
 import { createCaptures } from "./capture";
 import { captureRoutes } from "./capture-routes";
-import { type Clock, MINUTE, systemClock } from "./clock";
+import { type Clock, systemClock } from "./clock";
 import { createCompress } from "./compress";
 import type { BucketConfig, BucketSettings, Config } from "./config";
 import { databaseStatus } from "./db";
@@ -26,12 +26,14 @@ import { createGallery } from "./gallery";
 import { galleryRoutes } from "./gallery-routes";
 import { createInstagramApi, type InstagramApi, InstagramError, LIVE_INSTAGRAM_URL } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
+import { revalidate } from "./json-etag";
 import { createLibrary, duplicateMessage, errorKind, type Library } from "./library";
 import { createNotifier, NOTICE_HEADER } from "./notify";
 import { notifyRoutes } from "./notify-routes";
 import { passwordGate } from "./password";
 import { publishRoutes } from "./publish-routes";
 import { createPublisher } from "./publisher";
+import { createRecentFrames } from "./recent-frames";
 import { scheduleRoutes } from "./schedule-routes";
 import { createScheduler } from "./scheduler";
 import { createSettings } from "./settings";
@@ -129,6 +131,8 @@ const framePreviewQuery = t.Object({
 
 export type FramePreviewQuery = (typeof framePreviewQuery)["static"];
 
+const RECENT_FRAMES = { maxFrames: 8, maxBytes: 4 * 1024 * 1024, maxWidth: 720 };
+
 /** The bucket publishing uses: the one configured in live mode, only the fake one in fake mode. */
 export function bucketFor(config: Config, fakeBucket: BucketSettings | undefined): BucketConfig {
   if (config.instagram === "live") return config.bucket;
@@ -193,8 +197,6 @@ function createServices({
       notifier.postSettled(outcome);
       notifier.check();
     },
-    // The fake finishes a container at once; only the real API is polled as Meta advises.
-    containerPolling: config.instagram === "fake" ? { intervalMs: 1000, limitMs: MINUTE } : undefined,
   });
   const scheduler = createScheduler({
     db,
@@ -263,6 +265,7 @@ function createRoutes(
     backups,
   }: Services,
 ) {
+  const recentFrames = createRecentFrames(RECENT_FRAMES);
   const uploadDir = join(config.dataDir, "uploads");
 
   return new Elysia()
@@ -304,17 +307,27 @@ function createRoutes(
           fields: fields === undefined ? saved.fields : fieldSwitches(fields),
         };
         const source = { path: original.path, capture };
+        const { border, color, typeface, coordinateFormat } = preview;
+        const draft = [fields, border, color, typeface, coordinateFormat].every(
+          (value) => value !== undefined,
+        );
         const currentEtag = () =>
-          frameEtag({ source, settings: frame, width, renderer, dataDir: config.dataDir });
+          frameEtag({ source, settings: frame, width, draft, renderer, dataDir: config.dataDir });
         const etag = currentEtag();
         const cacheControl = { "cache-control": "private, no-cache" };
         if (etag !== undefined && matchesEtag(request.headers.get("if-none-match"), etag)) {
           return new Response(null, { status: 304, headers: { ...cacheControl, etag } });
         }
+        const kept = etag === undefined ? undefined : recentFrames.get(etag);
+        if (etag !== undefined && kept !== undefined) {
+          const headers = { "content-type": "image/jpeg", ...cacheControl, etag };
+          return new Response(new Uint8Array(kept), { headers });
+        }
         let jpeg: Buffer;
         try {
           jpeg = await renderer.render(source, frame, {
             width,
+            draft,
             signal: request.signal,
           });
         } catch (error) {
@@ -325,7 +338,12 @@ function createRoutes(
         }
         const headers = new Headers({ "content-type": "image/jpeg", ...cacheControl });
         // The font or the original may have changed under the render: no tag then, not a wrong one.
-        if (etag !== undefined && etag === currentEtag()) headers.set("etag", etag);
+        if (etag !== undefined && etag === currentEtag()) {
+          headers.set("etag", etag);
+          const unsaved = fields !== undefined || Object.keys(given).length > 0;
+          if (!unsaved && width !== undefined && width <= RECENT_FRAMES.maxWidth)
+            recentFrames.keep(etag, jpeg);
+        }
         return new Response(new Uint8Array(jpeg), { headers });
       },
       { query: framePreviewQuery },
@@ -343,6 +361,7 @@ function createRoutes(
         store: captionStore,
         coordinateFormat: () => settings.frame().coordinateFormat,
         capture: (id) => captures.published(id),
+        privatePlaces: (id) => captures.privatePlaces(id),
       }),
     )
     .use(publishRoutes({ publisher, account, settings, bucket, instagram: config.instagram }))
@@ -375,6 +394,11 @@ function createRoutes(
     })
     .delete("/api/rejections/:id", ({ params, status }) =>
       lib.dismissRejection(params.id) ? status(204) : status(404, notFound),
+    )
+    .post(
+      "/api/uploads/known",
+      ({ body }) => lib.knownUpload(body.sha256, body.alreadyPosted) ?? { status: "unknown" as const },
+      { body: t.Object({ sha256: t.String({ pattern: "^[0-9a-f]{64}$" }), alreadyPosted: t.Boolean() }) },
     )
     .post(
       "/api/uploads",
@@ -518,7 +542,7 @@ export function createApp(options: AppOptions) {
   const answer = async (request: Request) => {
     // Asked as a GET, so its headers are those of the GET; the server sends no body for a HEAD.
     const asked = request.method === "HEAD" ? new Request(request, { method: "GET" }) : request;
-    return compress(request, await routes.handle(asked));
+    return compress(request, await revalidate(request, await routes.handle(asked)));
   };
 
   return {

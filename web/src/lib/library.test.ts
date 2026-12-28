@@ -49,7 +49,7 @@ describe("withUpload", () => {
     expect(ids(withUpload(listed, added(select("z", 0))).selects)).toEqual(["b", "a", "z"]);
   });
 
-  test("orders by time when the API client has turned the listed times into Dates", () => {
+  test("orders by time when the listed times are Dates", () => {
     const asDate = (item: Select) => ({ ...item, addedAt: new Date(item.addedAt) }) as unknown as Select;
     const fromClient = { ...listed, selects: [asDate(select("d", 4)), asDate(select("a", 1))] };
     expect(ids(withUpload(fromClient, added(select("c", 3))).selects)).toEqual(["d", "c", "a"]);

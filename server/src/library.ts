@@ -10,6 +10,7 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { createFailureLog } from "./failure-log";
 import {
@@ -81,10 +82,12 @@ export type IngestResult =
   | { status: "duplicate"; match: Match; markedPosted: boolean }
   | { status: "reexport"; match: Match };
 
+type DuplicateUpload = { status: "duplicate"; message: string };
+
 export type UploadResult =
   | { status: "added"; select: Select }
   | { status: "unsupported"; message: string }
-  | { status: "duplicate"; message: string; earlier?: EarlierUpload }
+  | (DuplicateUpload & { earlier?: EarlierUpload })
   | { status: "reexport"; rejection: Rejection };
 
 export type AcceptResult = IngestResult | { status: "not-found" } | { status: "gone" };
@@ -232,7 +235,7 @@ export function createLibrary({
     const original = originalPath({ id, format: photo.format });
     try {
       await writeThumbnail(path, thumbnailPath(id));
-      copyFileSync(path, original);
+      await copyFile(path, original);
       // The copy must be the file that was inspected, not one that replaced it meanwhile.
       if (!sameFile(inspected, statSync(path)) || statSync(original).size !== photo.bytes) {
         throw new Error("The file changed while it was being read");
@@ -391,6 +394,11 @@ export function createLibrary({
   return {
     ingest,
 
+    /** Settles once the photo being added has been added or refused. */
+    settled(): Promise<void> {
+      return serially(async () => {});
+    },
+
     /** The folder watched for new files. */
     inboxDir: dirs.inbox,
 
@@ -423,10 +431,7 @@ export function createLibrary({
           return { status: "unsupported", message: UNSUPPORTED };
         case "duplicate":
           return {
-            status: "duplicate",
-            message: result.markedPosted
-              ? `${duplicateMessage(result.match)} Marked as already posted.`
-              : duplicateMessage(result.match),
+            ...duplicateUpload(result.match, result.markedPosted),
             ...earlierUpload(result.match, options.fileName),
           };
         case "reexport":
@@ -450,6 +455,23 @@ export function createLibrary({
             }
           });
       }
+    },
+
+    /** Does and answers what uploading a duplicate with this SHA-256 would, or nothing when it is new. */
+    knownUpload(
+      sha256: string,
+      alreadyPosted: boolean,
+    ): (DuplicateUpload & { selectId: string | null }) | undefined {
+      const found = db
+        .query<{ file_name: string; select_id: string | null }, [string]>(
+          "SELECT file_name, select_id FROM fingerprints WHERE sha256 = ?",
+        )
+        .get(sha256);
+      if (found === null) return undefined;
+      const markedPosted = alreadyPosted && found.select_id !== null;
+      if (markedPosted) db.query("UPDATE selects SET already_posted = 1 WHERE id = ?").run(found.select_id);
+      const match = { fileName: found.file_name, selectId: found.select_id };
+      return { ...duplicateUpload(match, markedPosted), selectId: match.selectId };
     },
 
     /** Every select, newest first. */
@@ -489,6 +511,14 @@ export function createLibrary({
     get(id: string): Select | undefined {
       const found = selectRow(id);
       return found === null ? undefined : toSelect(found);
+    },
+
+    /** The selects with these IDs, in no set order, in one statement however many there are. */
+    getAll(ids: readonly string[]): Select[] {
+      return db
+        .query<SelectRow, [string]>(`${SELECT_WITH_POST} WHERE id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(ids))
+        .map(toSelect);
     },
 
     original(id: string): { path: string; type: string } | undefined {
@@ -633,6 +663,11 @@ const matchName = (match: Match) =>
 
 export function duplicateMessage(match: Match) {
   return `Already added as ${matchName(match)}.`;
+}
+
+function duplicateUpload(match: Match, markedPosted: boolean): DuplicateUpload {
+  const message = duplicateMessage(match);
+  return { status: "duplicate", message: markedPosted ? `${message} Marked as already posted.` : message };
 }
 
 function reexportMessage(match: Match) {

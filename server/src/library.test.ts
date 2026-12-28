@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import * as files from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import sharp from "sharp";
@@ -295,6 +296,134 @@ describe("duplicates", () => {
 
   test("deleting an unknown select is a 404", async () => {
     expect((await remove("nope")).status).toBe(404);
+  });
+});
+
+describe("asking whether a file is known before sending it", () => {
+  const sha256 = (name: FixtureName) =>
+    new Bun.CryptoHasher("sha256").update(readFileSync(fixtures[name])).digest("hex");
+  const ask = (body: unknown, headers: Record<string, string> = {}) =>
+    request("/api/uploads/known", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  const contents = () =>
+    ["selects", "fingerprints", "rejections"].map((table) => db.query(`SELECT * FROM ${table}`).all());
+
+  test("answers a known file as an upload of it does, and changes the same", async () => {
+    const { select } = await json(await upload("portrait"));
+    await upload("square");
+
+    for (const alreadyPosted of [false, true]) {
+      const answer = await json(await ask({ sha256: sha256("portrait"), alreadyPosted }));
+      const afterAsking = contents();
+      const { earlier: _, ...uploaded } = await json(await upload("portrait", { alreadyPosted }));
+      expect(answer).toEqual({ ...uploaded, selectId: select.id });
+      expect(contents()).toEqual(afterAsking);
+      expect((await library()).map((one) => [one.fileName, one.alreadyPosted])).toEqual([
+        ["square.png", false],
+        ["portrait.jpg", alreadyPosted],
+      ]);
+    }
+
+    await request(`/api/selects/${select.id}`, { method: "DELETE" });
+    for (const alreadyPosted of [false, true]) {
+      const answer = await json(await ask({ sha256: sha256("portrait"), alreadyPosted }));
+      expect(answer).toEqual({
+        status: "duplicate",
+        message: "Already added as portrait.jpg, since deleted.",
+        selectId: null,
+      });
+      expect(answer).toMatchObject(await json(await upload("portrait", { alreadyPosted })));
+    }
+  });
+
+  test("keeps nothing of an upload that is stopped partway", async () => {
+    const stopped = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(readFileSync(fixtures.portrait).subarray(0, 5000)));
+      },
+      pull: () => Promise.reject(new Error("aborted")),
+    });
+
+    const response = await request("/api/uploads?name=portrait.jpg", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: stopped,
+    });
+
+    expect(response.ok).toBe(false);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
+    expect(contents()).toEqual([[], [], []]);
+    expect((await upload("portrait")).status).toBe(201);
+  });
+
+  test("knows no new file, nor a likely re-export, and changes nothing", async () => {
+    await upload("portrait");
+    const before = contents();
+
+    for (const name of ["square", "portraitReexport"] as const) {
+      const response = await ask({ sha256: sha256(name), alreadyPosted: true });
+      expect(response.status).toBe(200);
+      expect(await json(response)).toEqual({ status: "unknown" });
+    }
+    expect(contents()).toEqual(before);
+  });
+
+  test("takes only a whole SHA-256 in lowercase hex", async () => {
+    await upload("portrait");
+    const known = sha256("portrait");
+    const before = contents();
+
+    const refused = [
+      known.slice(0, 63),
+      `${known}0`,
+      `${known}\n`,
+      known.toUpperCase(),
+      `${known.slice(0, 63)}%`,
+      "",
+      null,
+      [known],
+    ];
+    for (const value of refused) {
+      expect((await ask({ sha256: value, alreadyPosted: true })).status).toBe(422);
+    }
+    expect((await ask({ sha256: known })).status).toBe(422);
+    expect(contents()).toEqual(before);
+  });
+
+  test("is refused from another origin", async () => {
+    await upload("portrait");
+    const before = contents();
+
+    const response = await ask(
+      { sha256: sha256("portrait"), alreadyPosted: true },
+      { "sec-fetch-site": "cross-site" },
+    );
+
+    expect(response.status).toBe(403);
+    expect(contents()).toEqual(before);
+  });
+
+  test("says and changes nothing without the password", async () => {
+    await upload("portrait");
+    const before = contents();
+    app = createApp({
+      config: loadConfig({ DATA_DIR: dataDir, SELECTS_PASSWORD: "correct horse" }),
+      db,
+      webDir: join(dataDir, "no-ui"),
+    });
+
+    const answers = await Promise.all(
+      (["portrait", "square"] as const).map((name) => ask({ sha256: sha256(name), alreadyPosted: true })),
+    );
+
+    for (const answer of answers) {
+      expect(answer.status).toBe(401);
+      expect(await json(answer)).toEqual({ error: "Unauthorized" });
+    }
+    expect(contents()).toEqual(before);
   });
 });
 
@@ -798,5 +927,133 @@ describe("the inbox", () => {
 
     expect(await scan()).toEqual({ added: 0, rejected: 0 });
     expect(readdirSync(inbox()).sort()).toEqual([".notes.txt", "later", "rejected"]);
+  });
+});
+
+describe("while an original is being copied", () => {
+  const realCopy = files.copyFile;
+  let copying: { mockRestore(): void } | undefined;
+  afterEach(() => copying?.mockRestore());
+
+  const aroundCopy = (before: () => unknown, after: () => unknown = () => {}) => {
+    copying?.mockRestore();
+    copying = spyOn(files, "copyFile").mockImplementation(async (from, to) => {
+      await before();
+      await realCopy(from, to);
+      await after();
+    });
+  };
+
+  const holdCopy = () => {
+    const reached = Promise.withResolvers<"copying">();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    aroundCopy(() => {
+      reached.resolve("copying");
+      return held;
+    });
+    return {
+      release,
+      reached: (work: Promise<unknown>) => Promise.race([reached.promise, work.then(() => "never waited")]),
+    };
+  };
+
+  const kept = (folder: string) =>
+    existsSync(join(dataDir, folder)) ? readdirSync(join(dataDir, folder)) : [];
+  const inbox = () => join(dataDir, "inbox");
+  const scan = async () => json(await request("/api/inbox/scan", { method: "POST" }));
+
+  test("other requests are answered, and the photo shows only once it is whole", async () => {
+    const { select: older } = await json(await upload("square"));
+    const copy = holdCopy();
+    const adding = upload("portrait");
+
+    expect(await copy.reached(adding)).toBe("copying");
+    expect((await request("/api/health")).status).toBe(200);
+    expect((await library()).map(({ id }) => id)).toEqual([older.id]);
+    expect((await request(`/api/selects/${older.id}`, { method: "DELETE" })).status).toBe(204);
+    copy.release();
+
+    const { select } = await json(await adding);
+    expect((await library()).map(({ id }) => id)).toEqual([select.id]);
+    expect(kept("originals")).toEqual([`${select.id}.jpg`]);
+    expect(readFileSync(join(dataDir, "originals", `${select.id}.jpg`))).toEqual(
+      readFileSync(fixtures.portrait),
+    );
+  });
+
+  test("a stop waits until the photo is recorded", async () => {
+    const lib = createLibrary({ db, dataDir, inboxSettleMs: 0 });
+    mkdirSync(inbox(), { recursive: true });
+    copyFileSync(fixtures.portrait, join(inbox(), "portrait.jpg"));
+    const copy = holdCopy();
+    const scanning = lib.scanInbox();
+    expect(await copy.reached(scanning)).toBe("copying");
+
+    const seen = lib.settled().then(() => lib.list().length);
+    copy.release();
+
+    expect(await seen).toBe(1);
+    expect(await scanning).toEqual({ added: 1, rejected: 0 });
+  });
+
+  for (const when of ["before", "after"] as const) {
+    test(`a file replaced just ${when} the copy is not added, and stays for the next scan`, async () => {
+      mkdirSync(inbox(), { recursive: true });
+      const path = join(inbox(), "photo.jpg");
+      copyFileSync(fixtures.portrait, path);
+      const replace = () => {
+        rmSync(path);
+        copyFileSync(fixtures.square, path);
+      };
+      if (when === "before") aroundCopy(replace);
+      else aroundCopy(() => {}, replace);
+
+      expect(await scan()).toEqual({ added: 0, rejected: 0 });
+
+      expect(await library()).toEqual([]);
+      expect(kept("originals")).toEqual([]);
+      expect(kept("thumbnails")).toEqual([]);
+      expect(readFileSync(path)).toEqual(readFileSync(fixtures.square));
+      copying?.mockRestore();
+      expect(await scan()).toEqual({ added: 1, rejected: 0 });
+    });
+  }
+
+  test("the same file sent twice at once is added once", async () => {
+    const lib = createLibrary({ db, dataDir });
+    const copy = holdCopy();
+    const both = Promise.all(
+      ["one", "two"].map((name) => {
+        const path = join(dataDir, name);
+        copyFileSync(fixtures.portrait, path);
+        // Joins the ingest queue before it returns, so both wait there while the copy is held.
+        return lib.addUpload(path, { fileName: "portrait.jpg", alreadyPosted: false });
+      }),
+    );
+    expect(await copy.reached(both)).toBe("copying");
+    expect(kept("thumbnails")).toHaveLength(1);
+    copy.release();
+
+    expect((await both).map(({ status }) => status)).toEqual(["added", "duplicate"]);
+    expect(kept("originals")).toHaveLength(1);
+    expect(kept("thumbnails")).toHaveLength(1);
+  });
+
+  test("a copy that fails leaves nothing behind, and the file is taken later", async () => {
+    mkdirSync(inbox(), { recursive: true });
+    copyFileSync(fixtures.portrait, join(inbox(), "photo.jpg"));
+    aroundCopy(
+      () => {},
+      () => {
+        throw new Error("No space");
+      },
+    );
+
+    expect(await scan()).toEqual({ added: 0, rejected: 0 });
+    expect(kept("originals")).toEqual([]);
+    expect(kept("thumbnails")).toEqual([]);
+
+    copying?.mockRestore();
+    expect(await scan()).toEqual({ added: 1, rejected: 0 });
   });
 });
