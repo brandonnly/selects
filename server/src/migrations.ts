@@ -337,4 +337,9 @@ export const migrations: readonly Migration[] = [
     PRIMARY KEY (select_id, latitude, longitude)
   );
   `,
+  // 12: whether a deleted select's location was hidden, so a re-export of it stays hidden. Null
+  // when not known: the select is still here, or was deleted before this was kept.
+  `
+  ALTER TABLE fingerprints ADD COLUMN location_hidden INTEGER CHECK (location_hidden IN (0, 1));
+  `,
 ];
