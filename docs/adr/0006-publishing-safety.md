@@ -32,7 +32,8 @@ post cannot be taken back from Selects, so each of these leans towards sending n
   once due, however often the timer fires.
 - **A post is never published twice.** The container ID is stored before Instagram is asked to
   publish it, and the time of that request too. An attempt that finds a container checks its
-  status first: `PUBLISHED` is recorded as published (its link is looked up, best effort),
+  status first: `IN_PROGRESS` after that request is waited on and never replaced,
+  `PUBLISHED` is recorded as published (its link is looked up, best effort),
   `FINISHED` is published again (Instagram publishes a container once), and anything else is
   dropped for a new one. Containers are polled once a minute for at most five minutes.
 - **Once publishing was asked for, a post leaves the pool only on a confirmed status.** If the
