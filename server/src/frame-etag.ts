@@ -45,7 +45,7 @@ export function frameEtag({ source, settings, width, renderer, dataDir }: FrameI
 /** The size and time of a file, so another file of the same name counts as a change. */
 function fileVersion(path: string) {
   const stats = statSync(path, { throwIfNoEntry: false });
-  return stats === undefined ? null : { bytes: stats.size, changed: stats.mtimeMs };
+  return stats === undefined ? null : { bytes: stats.size, modified: stats.mtimeMs, changed: stats.ctimeMs };
 }
 
 /**

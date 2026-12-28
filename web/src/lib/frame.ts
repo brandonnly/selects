@@ -1,5 +1,17 @@
 import type { FramePreviewQuery, FrameSettings } from "@selects/server";
 
+const SAVED_FRAME_WIDTH = 720;
+
+export function savedFrameUrl(selectId: string, version: number): string {
+  return `/api/selects/${encodeURIComponent(selectId)}/frame?width=${SAVED_FRAME_WIDTH}&v=${version}`;
+}
+
+export async function checkedFrame(url: string, signal: AbortSignal): Promise<Blob> {
+  const answer = await fetch(url, { cache: "no-cache", signal });
+  if (!answer.ok) throw new Error("The frame could not be loaded");
+  return answer.blob();
+}
+
 /**
  * The address of a select's frame rendered with `settings`, saved or not, at `width` pixels
  * wide. The server renders it with the same renderer that produces the post.
