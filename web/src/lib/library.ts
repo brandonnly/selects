@@ -26,7 +26,6 @@ export function withUpload(listed: Listed, result: UploadResponse): Listed {
 
 function insert<T extends { id: string }>(items: T[], added: T, at: (item: T) => string): T[] {
   if (items.some((item) => item.id === added.id)) return items;
-  // The API client turns times into Dates and an upload's answer keeps them as text.
   const time = (item: T) => new Date(at(item)).getTime();
   const older = items.findIndex((item) => time(item) <= time(added));
   const place = older === -1 ? items.length : older;
