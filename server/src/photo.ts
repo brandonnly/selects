@@ -1,3 +1,4 @@
+import { closeSync, openSync, readSync } from "node:fs";
 import exifr from "exifr";
 import sharp, { type Metadata } from "sharp";
 
@@ -68,6 +69,45 @@ export async function inspectPhoto(path: string): Promise<Photo | undefined> {
     phash,
     ...(await readCaptureData(path)),
   };
+}
+
+const WHOLE = [
+  { start: Buffer.from("ffd8", "hex"), end: Buffer.from("ffd9", "hex") },
+  { start: Buffer.from("89504e470d0a1a0a", "hex"), end: Buffer.from("0000000049454e44ae426082", "hex") },
+];
+const MARKER_BYTES = 12;
+
+// A half-copied JPEG or TIFF can decode, so decoding alone does not show that a file is whole.
+export function endsLikeWholePhoto(path: string, bytes: number): boolean {
+  const fd = openSync(path, "r");
+  const read = (at: number) => {
+    const part = Buffer.alloc(MARKER_BYTES);
+    return part.subarray(0, readSync(fd, part, 0, MARKER_BYTES, at));
+  };
+  try {
+    const head = read(0);
+    const tail = read(Math.max(0, bytes - MARKER_BYTES));
+    return WHOLE.some(
+      ({ start, end }) =>
+        head.subarray(0, start.length).equals(start) && tail.subarray(-end.length).equals(end),
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** One byte more than a JPEG metadata segment can hold, so its padding is never this long. */
+const LONG_ZERO_RUN = 64 * 1024;
+
+export async function hasLongZeroRun(path: string): Promise<boolean> {
+  let run = 0;
+  for await (const chunk of Bun.file(path).stream()) {
+    for (let i = 0; i < chunk.length; i++) {
+      run = chunk[i] === 0 ? run + 1 : 0;
+      if (run === LONG_ZERO_RUN) return true;
+    }
+  }
+  return false;
 }
 
 /** Writes a JPEG thumbnail, upright and in sRGB, no larger than 640 px on its long side. */

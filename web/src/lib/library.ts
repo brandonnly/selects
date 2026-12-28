@@ -24,6 +24,17 @@ export function withUpload(listed: Listed, result: UploadResponse): Listed {
   }
 }
 
+export function isBehind(
+  { selects, rejections }: Listed,
+  newest: { select: string | null; rejection: string | null },
+): boolean {
+  return (
+    selects === undefined ||
+    (selects[0]?.id ?? null) !== newest.select ||
+    (rejections[0]?.id ?? null) !== newest.rejection
+  );
+}
+
 function insert<T extends { id: string }>(items: T[], added: T, at: (item: T) => string): T[] {
   if (items.some((item) => item.id === added.id)) return items;
   const time = (item: T) => new Date(at(item)).getTime();

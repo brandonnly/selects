@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Rejection, Select } from "@selects/server";
-import { type Listed, withUpload } from "./library";
+import { isBehind, type Listed, withUpload } from "./library";
 
 const at = (second: number) => new Date(Date.UTC(2024, 4, 1, 12, 0, second)).toISOString();
 const select = (id: string, second: number, change: Partial<Select> = {}) =>
@@ -64,5 +64,20 @@ describe("withUpload", () => {
     for (const status of ["duplicate", "unsupported", "too-large", "empty", "failed"] as const) {
       expect(withUpload(listed, { status, message: "Not added" })).toBe(listed);
     }
+  });
+});
+
+describe("isBehind", () => {
+  test("only when the newest select or rejection is not the one listed first", () => {
+    expect(isBehind(listed, { select: "b", rejection: "r" })).toBe(false);
+    expect(isBehind(listed, { select: "c", rejection: "r" })).toBe(true);
+    expect(isBehind(listed, { select: "b", rejection: "s" })).toBe(true);
+    expect(isBehind(listed, { select: "b", rejection: null })).toBe(true);
+  });
+
+  test("an empty library is up to date, and one never read is not", () => {
+    const none = { select: null, rejection: null };
+    expect(isBehind({ selects: [], rejections: [] }, none)).toBe(false);
+    expect(isBehind({ selects: undefined, rejections: [] }, none)).toBe(true);
   });
 });
