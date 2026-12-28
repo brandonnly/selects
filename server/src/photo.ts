@@ -120,6 +120,10 @@ export async function writeThumbnail(source: string, target: string): Promise<vo
     .toFile(target);
 }
 
+export async function shrinkJpeg(path: string, width: number): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await sharp(path).resize(width).jpeg({ quality: 80 }).toBuffer());
+}
+
 export async function sha256(path: string): Promise<string> {
   const hasher = new Bun.CryptoHasher("sha256");
   for await (const chunk of Bun.file(path).stream()) hasher.update(chunk);
