@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { type Bucket, BucketError } from "./bucket";
 import type { CaptionStore } from "./caption-store";
-import { buildCaption, checkCaption, type LimitCheck } from "./captions";
+import { buildCaption, checkCaption, type LimitCheck, locationProblems } from "./captions";
 import type { Captures, PublishedCapture } from "./capture";
 import { type Clock, MINUTE } from "./clock";
 import type { InstagramMode } from "./config";
@@ -127,8 +127,6 @@ export type PublisherOptions = {
   clock: Clock;
   /** Which Instagram the API talks to; recorded on each post. */
   mode: InstagramMode;
-  /** How a container is checked while it is processed. Default: Meta's advice. */
-  containerPolling?: { intervalMs: number; limitMs: number };
   /** Picks a hashtag set. Default: Math.random. */
   random?: () => number;
   /**
@@ -152,13 +150,11 @@ export type PublisherOptions = {
 /** The wait before each retry: three retries over fifteen minutes. */
 export const RETRY_DELAYS = [2 * MINUTE, 5 * MINUTE, 8 * MINUTE] as const;
 
-/**
- * How often a container is checked while Instagram processes it, and for how long: about once a
- * minute for at most five minutes, as Meta advises for the real API.
- */
-export const META_CONTAINER_POLLING = { intervalMs: MINUTE, limitMs: 5 * MINUTE } as const;
+/** The waits between checks of a container Instagram is processing, then once a minute (ADR 0015). */
+const CONTAINER_WAITS = [1000, 2000, 4000, 8000, 15_000, 30_000] as const;
+const CONTAINER_LIMIT_MS = 5 * MINUTE;
 
-/** How often the content is built again when a select's capture data changes during an attempt. */
+/** How often the content is built again when a select's text or capture data changes during an attempt. */
 const MAX_ROUNDS = 3;
 
 /**
@@ -184,6 +180,8 @@ type PostRow = {
   /** The caption and alt text as they read with the location withheld. Null before version 8. */
   withheld_caption: string | null;
   withheld_alt_text: string | null;
+  /** See `Content.ownTextChecked`. Null before version 10. */
+  own_text_checked: number | null;
   hashtag_set: string | null;
   /** The published capture data the post was built from, as JSON: one per select. */
   capture: string;
@@ -237,6 +235,9 @@ type Content = {
   withheldCaption: string;
   withheldAltText: string;
   hashtagSet: string | null;
+  /** Text written by hand was saved with its owner knowing that the location is not published. */
+  ownTextChecked: boolean;
+  /** Its limits, and text written by hand that may give a location not published: neither is sent. */
   check: LimitCheck;
 };
 
@@ -246,8 +247,8 @@ type Content = {
  *
  * Each attempt renders the frame from `captures.published`, uploads it under a random key,
  * creates an Instagram container from its URL, waits for it to finish and publishes it. The
- * capture data is taken again before the upload and before the publish call; when it has
- * changed (a privacy zone added, a location hidden) the frame and caption are built again.
+ * capture data is taken again right before the upload, after it and before the publish call; when
+ * it has changed (a privacy zone added, a location hidden) the frame and caption are built again.
  *
  * A post is never published twice: the container ID is recorded before Instagram is asked to
  * publish it, Instagram publishes a container once, and an attempt that finds a container that
@@ -389,6 +390,9 @@ export function createPublisher(options: PublisherOptions) {
       ...input,
       override: undefined,
     });
+    const check = checkCaption(caption);
+    const savedPublished = captionStore.savedPublished(firstId);
+    const places = captures.privatePlaces(firstId);
     return {
       sources,
       fingerprint: JSON.stringify(sources.map((source) => source.capture)),
@@ -397,7 +401,11 @@ export function createPublisher(options: PublisherOptions) {
       withheldCaption: (override?.caption ?? null) === null ? withheld.caption : "",
       withheldAltText: (override?.altText ?? null) === null ? withheld.altText : "",
       hashtagSet: caption.hashtagSet,
-      check: checkCaption(caption),
+      ownTextChecked: places !== undefined && !savedPublished,
+      check: {
+        ...check,
+        problems: [...locationProblems(override, savedPublished, places), ...check.problems],
+      },
     };
   }
 
@@ -474,8 +482,8 @@ export function createPublisher(options: PublisherOptions) {
   function insertPost(id: string, selectIds: string[], content: Content, extra: Partial<PostRow>) {
     db.query(
       `INSERT INTO posts (id, state, mode, account_id, confirmed, caption, alt_text, withheld_caption,
-         withheld_alt_text, hashtag_set, capture, report, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         withheld_alt_text, own_text_checked, hashtag_set, capture, report, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       extra.state ?? "publishing",
@@ -486,6 +494,7 @@ export function createPublisher(options: PublisherOptions) {
       content.altText,
       content.withheldCaption,
       content.withheldAltText,
+      content.ownTextChecked ? 1 : 0,
       content.hashtagSet,
       content.fingerprint,
       extra.report ?? null,
@@ -697,14 +706,21 @@ export function createPublisher(options: PublisherOptions) {
         await recordPublished(found?.id ?? null, found?.permalink ?? null);
         return;
       }
+      if (status === "IN_PROGRESS" && post.publish_requested_at !== null) {
+        throw new PostFailure("Waiting to learn whether the interrupted publish went through.", true);
+      }
       if (status === "FINISHED" && post.publish_requested_at !== null) {
         const now = build(selectIds, post.hashtag_set);
         // Unchanged: publishing the same container again is safe, as Instagram publishes it once.
         if (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === post.capture &&
+          now.caption === post.caption &&
+          now.altText === post.alt_text &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         ) {
+          update({ own_text_checked: now.ownTextChecked ? 1 : 0 });
           return publishContainer(post.container_id);
         }
         if (clock.now() - post.publish_requested_at < PUBLISH_SETTLE_MS) {
@@ -716,9 +732,13 @@ export function createPublisher(options: PublisherOptions) {
       await dropObject(post.id);
     }
 
+    // Drawn at most once: with no set stored, or one that is gone, each build would draw its own,
+    // and the caption would never read the same twice.
+    let hashtagSet = post.hashtag_set;
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      const content = build(selectIds, post.hashtag_set);
+      const content = build(selectIds, hashtagSet);
       if (content === undefined) throw new PostFailure("The select was deleted.", false);
+      hashtagSet = content.hashtagSet ?? hashtagSet;
       // Templates, settings or the select's data edited since the post was confirmed: it is
       // not sent as something its owner never saw.
       if (post.confirmed !== null && !stillConfirmed(post.confirmed, selectIds, content)) {
@@ -733,26 +753,32 @@ export function createPublisher(options: PublisherOptions) {
         alt_text: content.altText,
         withheld_caption: content.withheldCaption,
         withheld_alt_text: content.withheldAltText,
+        own_text_checked: content.ownTextChecked ? 1 : 0,
+        hashtag_set: content.hashtagSet,
         capture: content.fingerprint,
       });
       if (content.check.problems.length > 0) {
         throw new PostFailure(`The caption can't be posted. ${content.check.problems.join(" ")}`, false);
       }
       // Nothing a privacy rule or an edit changed since this attempt built its content, and still
-      // what the post was confirmed with.
+      // what the post was confirmed with. The text checked now is the text it sends.
       const unchanged = () => {
-        const now = build(selectIds, post.hashtag_set);
+        const now = build(selectIds, hashtagSet);
         return (
           now !== undefined &&
+          now.check.problems.length === 0 &&
           now.fingerprint === content.fingerprint &&
+          now.caption === content.caption &&
+          now.altText === content.altText &&
           (post.confirmed === null || stillConfirmed(post.confirmed, selectIds, now))
         );
       };
 
       const jpeg = await render(content);
-      // Taken again before the upload: a privacy zone may have been added while it rendered.
-      if (!unchanged()) continue;
       await dropObject(post.id);
+      // Taken again right before the upload: a privacy zone may have been added while the frame
+      // rendered, or while an earlier one was being deleted.
+      if (!unchanged()) continue;
       const key = bucket.newKey();
       update({ object_key: key });
       await bucket.put(key, jpeg, async () => {
@@ -767,6 +793,11 @@ export function createPublisher(options: PublisherOptions) {
         undeleted.say();
       });
 
+      // And after it, which can take a while: Instagram is not given what may no longer be shown.
+      if (!unchanged()) {
+        await dropObject(post.id);
+        continue;
+      }
       const containerId = await api.createContainer(token, userId, {
         imageUrl: bucket.urlFor(key),
         caption: content.caption,
@@ -783,19 +814,22 @@ export function createPublisher(options: PublisherOptions) {
       }
       return publishContainer(containerId);
     }
-    throw new PostFailure("The select's capture data kept changing while it was being published.", true);
+    throw new PostFailure(
+      "The select's caption or capture data kept changing while it was being published.",
+      true,
+    );
   }
 
   async function waitUntilFinished(token: string, containerId: string): Promise<void> {
-    const { intervalMs, limitMs } = options.containerPolling ?? META_CONTAINER_POLLING;
-    const started = clock.now();
-    for (;;) {
+    const deadline = clock.now() + CONTAINER_LIMIT_MS;
+    for (let check = 0; ; check++) {
       const status = await api.containerStatus(token, containerId);
       if (status === "FINISHED") return;
       if (status !== "IN_PROGRESS")
         throw new PostFailure(`Instagram could not process the image (${status}).`, true);
-      if (clock.now() - started + intervalMs > limitMs) break;
-      await clock.sleep(intervalMs);
+      const wait = Math.min(CONTAINER_WAITS[check] ?? MINUTE, deadline - clock.now());
+      if (wait <= 0) break;
+      await clock.sleep(wait);
     }
     throw new PostFailure("Instagram took too long to process the image.", true);
   }

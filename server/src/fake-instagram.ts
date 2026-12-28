@@ -16,13 +16,11 @@ export type FakeAccount = { userId: string; username: string };
 
 export type FakeMedia = {
   id: string;
-  containerId: string;
   userId: string;
   caption: string;
   altText: string | null;
   /** The image as the fake fetched it from the URL it was given. */
   image: Uint8Array;
-  imageUrl: string;
   permalink: string;
   timestamp: string;
 };
@@ -35,7 +33,6 @@ type Container = {
   caption: string;
   altText: string | null;
   image: Uint8Array;
-  imageUrl: string;
   status: ContainerStatus;
   pollsLeft: number;
 };
@@ -48,6 +45,8 @@ export type FakeFailure =
   | "transient"
   /** Meta's application request limit. */
   | "rate-limit"
+  /** Meta's limit on Instagram requests for one account. Its HTTP status is unverified. */
+  | "account-rate-limit"
   /** The account's 24-hour publishing limit. */
   | "publish-limit"
   /** The work is done, then the answer is lost: a 500 as if the connection dropped. */
@@ -119,6 +118,8 @@ export function createFakeInstagram({
       return graphError(500, 2, "Service temporarily unavailable", { is_transient: true });
     if (failure === "rate-limit")
       return graphError(400, 4, "Application request limit reached", { is_transient: true });
+    if (failure === "account-rate-limit")
+      return graphError(400, 80002, "There have been too many calls to this Instagram account.");
     if (failure === "permission") {
       return graphError(403, 10, "Application does not have permission for this action");
     }
@@ -180,7 +181,6 @@ export function createFakeInstagram({
           caption,
           altText: typeof body.alt_text === "string" ? body.alt_text : null,
           image,
-          imageUrl,
           status: "IN_PROGRESS",
           pollsLeft: processingPolls,
         });
@@ -218,12 +218,10 @@ export function createFakeInstagram({
         const id = newId();
         media.push({
           id,
-          containerId: container.id,
           userId: account.userId,
           caption: container.caption,
           altText: container.altText,
           image: container.image,
-          imageUrl: container.imageUrl,
           permalink: `https://fake-instagram.invalid/p/${id.slice(-11)}/`,
           timestamp: new Date(clock.now()).toISOString(),
         });
@@ -325,11 +323,6 @@ export function createFakeInstagram({
     /** How many status polls answer IN_PROGRESS before a new container finishes. */
     setProcessingPolls(polls: number) {
       processingPolls = polls;
-    },
-    /** Makes the next container report this status instead of finishing. */
-    setContainerStatus(id: string, status: ContainerStatus) {
-      const found = containers.get(id);
-      if (found !== undefined) found.status = status;
     },
     containers: () => [...containers.values()],
     media,
