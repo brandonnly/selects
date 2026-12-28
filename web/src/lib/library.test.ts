@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Rejection, Select } from "@selects/server";
-import { type Listed, withUpload } from "./library";
+import { isBehind, type Listed, withUpload } from "./library";
 
 const at = (second: number) => new Date(Date.UTC(2024, 4, 1, 12, 0, second)).toISOString();
 const select = (id: string, second: number, change: Partial<Select> = {}) =>
@@ -49,7 +49,7 @@ describe("withUpload", () => {
     expect(ids(withUpload(listed, added(select("z", 0))).selects)).toEqual(["b", "a", "z"]);
   });
 
-  test("orders by time when the API client has turned the listed times into Dates", () => {
+  test("orders by time when the listed times are Dates", () => {
     const asDate = (item: Select) => ({ ...item, addedAt: new Date(item.addedAt) }) as unknown as Select;
     const fromClient = { ...listed, selects: [asDate(select("d", 4)), asDate(select("a", 1))] };
     expect(ids(withUpload(fromClient, added(select("c", 3))).selects)).toEqual(["d", "c", "a"]);
@@ -64,5 +64,20 @@ describe("withUpload", () => {
     for (const status of ["duplicate", "unsupported", "too-large", "empty", "failed"] as const) {
       expect(withUpload(listed, { status, message: "Not added" })).toBe(listed);
     }
+  });
+});
+
+describe("isBehind", () => {
+  test("only when the newest select or rejection is not the one listed first", () => {
+    expect(isBehind(listed, { select: "b", rejection: "r" })).toBe(false);
+    expect(isBehind(listed, { select: "c", rejection: "r" })).toBe(true);
+    expect(isBehind(listed, { select: "b", rejection: "s" })).toBe(true);
+    expect(isBehind(listed, { select: "b", rejection: null })).toBe(true);
+  });
+
+  test("an empty library is up to date, and one never read is not", () => {
+    const none = { select: null, rejection: null };
+    expect(isBehind({ selects: [], rejections: [] }, none)).toBe(false);
+    expect(isBehind({ selects: undefined, rejections: [] }, none)).toBe(true);
   });
 });

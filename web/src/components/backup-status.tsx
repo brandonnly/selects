@@ -35,9 +35,7 @@ export function BackupStatus() {
       {loadError && <p className="text-sm text-destructive">Can't reach the server.</p>}
       {status !== undefined && (
         <div className="flex flex-col gap-2 text-sm">
-          <p data-testid="last-backup">
-            {status.lastAt === null ? "No copy yet." : `Last copy ${formatTime(status.lastAt)}.`}
-          </p>
+          <p>{status.lastAt === null ? "No copy yet." : `Last copy ${formatTime(status.lastAt)}.`}</p>
           {status.lastError !== null && (
             <p className="text-destructive">
               Last try {formatTime(status.lastError.at)}: {status.lastError.reason} Selects tries again in an

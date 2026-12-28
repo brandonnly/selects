@@ -18,11 +18,18 @@ import { createInstagramApi, type InstagramApi } from "./instagram";
 import { createInstagramAccount } from "./instagram-account";
 import { createLibrary, type Library } from "./library";
 import { migrations } from "./migrations";
-import { createPublisher, type Publisher, type PublisherOptions, RETRY_DELAYS } from "./publisher";
+import {
+  createPublisher,
+  type Publisher,
+  type PublisherOptions,
+  RETRY_DELAYS,
+  UNCONFIRMED_CHECK_MS,
+} from "./publisher";
 import { createSettings } from "./settings";
 import { createZones } from "./zones";
 
 const TOKEN = "IGfake-publisher-token-0001";
+const SECOND = 1000;
 
 let fixtureDir: string;
 let fixtures: Record<FixtureName, string>;
@@ -75,6 +82,7 @@ function setup(
     renderer?: PublisherOptions["renderer"];
     mode?: PublisherOptions["mode"];
     onSettled?: PublisherOptions["onSettled"];
+    random?: PublisherOptions["random"];
   } = {},
 ) {
   const zones = createZones(db);
@@ -104,7 +112,7 @@ function setup(
       : (options.wrapBucket?.(bucket) ?? bucket),
     clock,
     mode: options.mode ?? "fake",
-    random: () => 0,
+    random: options.random ?? (() => 0),
     onSettled: options.onSettled,
   });
   return { publisher, zones, captures, settings, captionStore, account, renderer };
@@ -247,29 +255,49 @@ describe("post now", () => {
     expect(instagram.requests.filter((r) => r.operation === "status").length).toBeGreaterThanOrEqual(5);
   });
 
-  test("checks a container about once a minute, for at most five minutes, as Meta advises", async () => {
-    const polled: number[] = [];
-    const { publisher, account } = setup({
-      wrapApi: (api) => ({
-        ...api,
-        async containerStatus(...args) {
-          polled.push(clock.now());
-          return api.containerStatus(...args);
-        },
-      }),
-    });
+  test("is published at the first check after Instagram finishes the image", async () => {
+    const { publisher, account } = setup();
     await connect(account);
-    instagram.setProcessingPolls(1000);
+    instagram.setProcessingPolls(2);
     const id = await addSelect("portrait");
+    const started = clock.now();
 
     const post = await postNow(publisher, id);
 
-    expect(post.state).toBe("retrying");
-    expect(post.error).toContain("took too long");
-    const gaps = polled.slice(1).map((at, i) => at - (polled[i] ?? at));
-    expect(gaps.every((gap) => gap === MINUTE)).toBe(true);
-    expect((polled.at(-1) ?? 0) - (polled[0] ?? 0)).toBe(5 * MINUTE);
+    expect(post.state).toBe("published");
+    expect((post.publishedAt ?? 0) - started).toBe(3 * SECOND);
+    expect(instagram.requests.filter((r) => r.operation === "status")).toHaveLength(3);
   });
+
+  test.each([
+    { answersIn: 0, checks: [0, 1, 3, 7, 15, 30, 60, 120, 180, 240, 300] },
+    { answersIn: 10, checks: [0, 11, 23, 37, 55, 80, 120, 190, 260, 300] },
+  ])(
+    "checks a container often at first, then once a minute, for five minutes, when each answer takes $answersIn s",
+    async ({ answersIn, checks }) => {
+      const checked: number[] = [];
+      const { publisher, account } = setup({
+        wrapApi: (api) => ({
+          ...api,
+          async containerStatus(...args) {
+            checked.push(clock.now());
+            clock.advance(answersIn * SECOND);
+            return api.containerStatus(...args);
+          },
+        }),
+      });
+      await connect(account);
+      instagram.setProcessingPolls(1000);
+      const id = await addSelect("portrait");
+
+      const post = await postNow(publisher, id);
+
+      expect(post.state).toBe("retrying");
+      expect(post.error).toContain("took too long");
+      expect(checked.map((at) => (at - (checked[0] ?? at)) / SECOND)).toEqual([...checks]);
+      expect(instagram.media).toHaveLength(0);
+    },
+  );
 
   test("is unavailable without a bucket, naming what is missing", async () => {
     const { publisher, account } = setup({ noBucket: true });
@@ -411,6 +439,39 @@ describe("a failed publish", () => {
 
     expect(publisher.post(first.id)?.state).toBe("published");
     expect(instagram.media).toHaveLength(1);
+  });
+
+  test("stops checking a container at Instagram's own rate limit, and never blames the photo", async () => {
+    const { publisher, account } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(1000);
+    const id = await addSelect("portrait");
+    const statusChecks = () => instagram.requests.filter((r) => r.operation === "status").length;
+    const limitAfterTwoSleeps = () => {
+      let sleeps = 0;
+      clock.sleep = async (ms) => {
+        clock.advance(ms);
+        if (++sleeps === 2) instagram.fail("status", "account-rate-limit");
+      };
+    };
+    limitAfterTwoSleeps();
+
+    let post = await postNow(publisher, id);
+    expect(statusChecks()).toBe(3);
+    expect(post).toMatchObject({ state: "retrying", nextAttemptAt: clock.now() + RETRY_DELAYS[0] });
+    while (post.state === "retrying") {
+      limitAfterTwoSleeps();
+      await after(publisher, (post.nextAttemptAt ?? 0) - clock.now());
+      post = publisher.post(post.id) ?? post;
+    }
+
+    expect(post).toMatchObject({ state: "failed", attempts: 4 });
+    expect(post.error).toContain("too many calls");
+    expect(db.query("SELECT failure_kind FROM posts WHERE id = ?").get(post.id)).toEqual({
+      failure_kind: null,
+    });
+    expect(library.pool()).toEqual([id]);
+    expect(instagram.media).toHaveLength(0);
   });
 
   test("refused by Instagram for its image fails at once with Instagram's reason, and frees the select", async () => {
@@ -784,6 +845,25 @@ describe("location privacy while publishing", () => {
     expect(fakeBucket.objects.size).toBe(0);
   });
 
+  test("a location hidden while Instagram processes the image is never published", async () => {
+    const { publisher, account, captures } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(3);
+    const id = await addSelect("portrait");
+    let sleeps = 0;
+    clock.sleep = async (ms) => {
+      clock.advance(ms);
+      if (++sleeps === 2) captures.save(id, { edits: {}, locationHidden: true });
+    };
+
+    const post = await postNow(publisher, id);
+
+    expect(post.state).toBe("published");
+    expect(instagram.media.map((media) => media.caption)).toEqual([withheldCaption]);
+    expect(instagram.containers().map((c) => c.status)).toEqual(["FINISHED", "PUBLISHED"]);
+    expect(fakeBucket.objects.size).toBe(0);
+  });
+
   test("a frame discarded after a privacy change is deleted later when deleting it fails", async () => {
     let zones: ReturnType<typeof setup>["zones"] | undefined;
     let zoned = false;
@@ -834,6 +914,456 @@ describe("location privacy while publishing", () => {
     await after(publisher, 2 * MINUTE);
 
     expect(instagram.media[0]?.caption).toBe(withheldCaption);
+  });
+
+  describe("with text written for the photo", () => {
+    type Parts = ReturnType<typeof setup>;
+    const AGAIN = "was last saved while its location was showing";
+    const hide = ({ captures }: Parts, id: string) => captures.save(id, { edits: {}, locationHidden: true });
+    /** What saving it again does, with the editor showing that the location is not published. */
+    const confirm = ({ captionStore }: Parts, id: string) =>
+      captionStore.setOverride(id, captionStore.override(id), false);
+    const write = ({ captionStore }: Parts, id: string, caption: string) =>
+      captionStore.setOverride(id, { caption, altText: null });
+    const uploads = () => fakeBucket.requests.filter(({ method }) => method === "PUT");
+    const expectNothingSent = () => {
+      expect(instagram.media).toHaveLength(0);
+      expect(instagram.containers()).toHaveLength(0);
+      expect(uploads()).toHaveLength(0);
+    };
+
+    const HIDINGS: [string, (parts: Parts, id: string) => unknown][] = [
+      ["its own switch", hide],
+      ["a privacy zone", ({ zones }) => zones.add(zoneAroundPortrait)],
+      [
+        "clearing its coordinates",
+        ({ captures }, id) => captures.save(id, { edits: { coordinates: null }, locationHidden: false }),
+      ],
+    ];
+    for (const [how, change] of HIDINGS) {
+      test(`saved before its location was hidden by ${how}, is not sent until it is saved again`, async () => {
+        const parts = setup();
+        await connect(parts.account);
+        const id = await addSelect("portrait");
+        write(parts, id, "Low tide.");
+        change(parts, id);
+
+        const preview = parts.publisher.preview([id]);
+        expect(preview?.problems.join(" ")).toContain(AGAIN);
+        // Shown as it was written: refused, never changed.
+        expect(preview?.caption).toBe("Low tide.");
+        const refused = await postNow(parts.publisher, id);
+        expect(refused.state).toBe("failed");
+        expect(refused.error).toContain(AGAIN);
+        expectNothingSent();
+        expect(library.pool()).toEqual([id]);
+
+        confirm(parts, id);
+        expect((await postNow(parts.publisher, id)).state).toBe("published");
+        expect(instagram.media[0]?.caption).toBe("Low tide.");
+      });
+    }
+
+    test.each([
+      "20,120",
+      "２０°３０′ １２０°４５′",
+      "٢٠٫٥، ١٢٠٫٧٥",
+      "9qcj+2v",
+      "https://maps.example/place/Pier/@10.5000,-40.2500,15z/data=!3d10.5!4d-40.25",
+      "Ten and a half north, by the old pier",
+    ])("whatever it says, is not sent when it dates from before hiding: %s", async (text) => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, text);
+      hide(parts, id);
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expectNothingSent();
+    });
+
+    test("is not sent once coordinates typed for the photo are cleared", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("noExif");
+      const coordinates = { latitude: 20, longitude: -120 };
+      parts.captures.save(id, { edits: { coordinates }, locationHidden: false });
+      write(parts, id, "Low tide, 20, 120");
+      expect(parts.publisher.preview([id])?.problems).toEqual([]);
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expectNothingSent();
+    });
+
+    test("is not sent in its alt text either", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      parts.captionStore.setOverride(id, { caption: null, altText: "The pier." });
+      hide(parts, id);
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expectNothingSent();
+    });
+
+    test("is sent when it was saved with the location not published, and still once it is shown and hidden again", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const never = await addSelect("noExif");
+      parts.captionStore.setOverride(never, { caption: "A scan. 20, 120", altText: null }, false);
+      expect((await postNow(parts.publisher, never)).state).toBe("published");
+
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      parts.captionStore.setOverride(id, { caption: "Low tide.", altText: null }, false);
+      parts.captures.save(id, { edits: {}, locationHidden: false });
+      hide(parts, id);
+      expect((await postNow(parts.publisher, id)).state).toBe("published");
+    });
+
+    test("is refused even once confirmed when it has the photo's coordinates as Selects prints them", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      const edited = { latitude: -33.25, longitude: 18.5 };
+      parts.captures.save(id, { edits: { coordinates: edited }, locationHidden: true });
+      for (const printed of [
+        "10°30'00\"N 40°15'00\"W",
+        "10.5000, -40.2500",
+        "33°15'00\"S 18°30'00\"E",
+        "-33.2500, 18.5000",
+      ]) {
+        parts.captionStore.setOverride(id, { caption: `Low tide. ${printed}`, altText: null }, false);
+        const post = await postNow(parts.publisher, id);
+        expect([printed, post.state]).toEqual([printed, "failed"]);
+        expect(post.error).toContain("has its coordinates");
+      }
+      expectNothingSent();
+    });
+
+    test("tells why in what a dry run records", async () => {
+      const { publisher, captures, captionStore } = setup();
+      const id = await addSelect("portrait");
+      captionStore.setOverride(id, { caption: "Low tide.", altText: null });
+      captures.save(id, { edits: {}, locationHidden: true });
+
+      const post = await postNow(publisher, id, { dryRun: true });
+
+      expect(publisher.dryRuns()[0]?.id).toBe(post.id);
+      expect(publisher.dryRuns()[0]?.report?.problems.join(" ")).toContain(AGAIN);
+    });
+
+    test("is not sent by a retry after its location is hidden", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      hide(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
+      expect(instagram.media).toHaveLength(0);
+    });
+
+    test("is not published by a container an older version made for a hidden photo", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide, 20, 120");
+      // Asked to publish and refused, so the container is finished and may be asked again.
+      instagram.fail("publish", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      // As the older version leaves it: made and confirmed with the location already hidden.
+      hide(parts, id);
+      db.query(
+        "UPDATE posts SET confirmed = substr(confirmed, 34) || ':' || substr(confirmed, 34), capture = ? WHERE id = ?",
+      ).run(JSON.stringify([parts.captures.published(id)]), post.id);
+      await after(parts.publisher, 2 * MINUTE);
+      await after(parts.publisher, 11 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
+      expect(instagram.media).toHaveLength(0);
+    });
+
+    const checkedOf = (postId: string) =>
+      db
+        .query<{ n: number | null }, [string]>("SELECT own_text_checked AS n FROM posts WHERE id = ?")
+        .get(postId)?.n;
+
+    test("is recorded as checked when its owner saves it again before a retry", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(checkedOf(post.id)).toBe(0);
+      hide(parts, id);
+      confirm(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.state).toBe("published");
+      expect(checkedOf(post.id)).toBe(1);
+    });
+
+    /** A post whose container is finished and asked for once, as an older version left it. */
+    async function leftFinished(parts: Parts, id: string) {
+      instagram.fail("publish", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      db.query("UPDATE posts SET own_text_checked = NULL, confirmed = NULL WHERE id = ?").run(post.id);
+      return post.id;
+    }
+
+    test("is recorded as checked when a finished container with it is published", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      write(parts, id, "Low tide.");
+      confirm(parts, id);
+      const post = await leftFinished(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post)?.state).toBe("published");
+      expect(instagram.containers()).toHaveLength(1);
+      expect(checkedOf(post)).toBe(1);
+    });
+
+    test("is never published by a finished container that has other text", async () => {
+      const parts = setup();
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      hide(parts, id);
+      write(parts, id, "Low tide, 20, 120");
+      confirm(parts, id);
+      const post = await leftFinished(parts, id);
+      write(parts, id, "Low tide.");
+      confirm(parts, id);
+      await after(parts.publisher, 2 * MINUTE);
+      await after(parts.publisher, 11 * MINUTE);
+
+      expect(parts.publisher.post(post)?.state).toBe("published");
+      expect(instagram.media.map(({ caption }) => caption)).toEqual(["Low tide."]);
+    });
+
+    /** Parts, and a way to hide the location (or do `what`) at one moment of the next attempt. */
+    const withHidingDuring = async (moment: "render" | "upload" | "processing" | "deletion") => {
+      let act = () => {};
+      const once = () => {
+        act();
+        act = () => {};
+      };
+      const renderer = createFrameOnceRenderer({ dataDir });
+      const parts = setup({
+        renderer: {
+          ...renderer,
+          render: async (...args) => {
+            const jpeg = await renderer.render(...args);
+            if (moment === "render") once();
+            return jpeg;
+          },
+        },
+        wrapBucket: (bucket) => ({
+          ...bucket,
+          put: async (...args) => {
+            await bucket.put(...args);
+            if (moment === "upload") once();
+          },
+          delete: async (key) => {
+            await bucket.delete(key);
+            if (moment === "deletion") once();
+          },
+        }),
+        wrapApi: (api) => ({
+          ...api,
+          async containerStatus(...args) {
+            const status = await api.containerStatus(...args);
+            if (moment === "processing") once();
+            return status;
+          },
+        }),
+      });
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      return {
+        parts,
+        id,
+        arm: (what: () => unknown = () => hide(parts, id)) => {
+          act = () => void what();
+        },
+      };
+    };
+
+    test("never reaches Instagram when its location is hidden during the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("upload");
+      arm();
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.containers()).toHaveLength(0);
+      expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test("never reaches Instagram when an editor that was not told saves it again during the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("upload");
+      hide(parts, id);
+      confirm(parts, id);
+      arm(() => write(parts, id, "Low tide."));
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.containers()).toHaveLength(0);
+    });
+
+    test("is not published when its location is hidden after the upload", async () => {
+      const { parts, id, arm } = await withHidingDuring("processing");
+      arm();
+
+      expect((await postNow(parts.publisher, id)).error).toContain(AGAIN);
+      expect(instagram.media).toHaveLength(0);
+      expect(fakeBucket.objects.size).toBe(0);
+    });
+
+    test.each(["render", "upload", "processing"] as const)(
+      "is sent as it reads now when it is replaced, and the hidden coordinates change, during the %s",
+      async (moment) => {
+        const { parts, id, arm } = await withHidingDuring(moment);
+        hide(parts, id);
+        // Allowed while the photo has other coordinates, and refused once it has these.
+        const old = { caption: "Low tide. 33°15'00\"S 18°30'00\"E", altText: "At -33.2500, 18.5000" };
+        parts.captionStore.setOverride(id, old, false);
+        // An older version's post, which has nothing it was confirmed with to compare.
+        instagram.fail("container", "transient");
+        const post = await postNow(parts.publisher, id);
+        expect(post.state).toBe("retrying");
+        db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+        arm(() => {
+          parts.captionStore.setOverride(id, { caption: "Low tide.", altText: "The pier." }, false);
+          parts.captures.save(id, {
+            edits: { coordinates: { latitude: -33.25, longitude: 18.5 } },
+            locationHidden: true,
+          });
+        });
+        await after(parts.publisher, 2 * MINUTE);
+
+        expect(parts.publisher.post(post.id)).toMatchObject({
+          state: "published",
+          caption: "Low tide.",
+          altText: "The pier.",
+        });
+        expect(instagram.media.map(({ caption, altText }) => ({ caption, altText }))).toEqual([
+          { caption: "Low tide.", altText: "The pier." },
+        ]);
+        // Before the container is made, Instagram is never given the old text at all.
+        const given = instagram.containers().filter(({ caption }) => caption === old.caption);
+        expect(given).toHaveLength(moment === "processing" ? 1 : 0);
+      },
+    );
+
+    test.each([
+      ["caption", { caption: "Low tide.", altText: "The pier." }],
+      ["alt text", { caption: "The pier at noon.", altText: "Low tide." }],
+    ])("is sent as it reads now when only its %s is replaced during the render", async (_, own) => {
+      const { parts, id, arm } = await withHidingDuring("render");
+      hide(parts, id);
+      parts.captionStore.setOverride(id, { caption: "The pier at noon.", altText: "The pier." }, false);
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+      arm(() => parts.captionStore.setOverride(id, own, false));
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(instagram.media.map(({ caption, altText }) => ({ caption, altText }))).toEqual([own]);
+    });
+
+    test("taken back to the template before a retry keeps one hashtag set for the whole attempt", async () => {
+      let draws = 0;
+      const parts = setup({ random: () => (draws++ % 2 === 0 ? 0 : 0.9) });
+      await connect(parts.account);
+      const id = await addSelect("portrait");
+      write(parts, id, "Low tide.");
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.hashtagSet).toBeNull();
+      db.query("UPDATE posts SET confirmed = NULL WHERE id = ?").run(post.id);
+      parts.captionStore.setOverride(id, { caption: null, altText: null });
+      await after(parts.publisher, 2 * MINUTE);
+
+      const sent = parts.publisher.post(post.id);
+      expect(sent?.state).toBe("published");
+      expect(instagram.containers()).toHaveLength(1);
+      expect(instagram.media[0]?.caption).toBe(sent?.caption ?? "");
+      expect(sent?.caption).toContain(sent?.hashtagSet === "Film" ? "#film" : "#night");
+    });
+
+    describe("holding coordinates typed for the photo before", () => {
+      const typed = { latitude: 20.5, longitude: -120.75 };
+      const other = { latitude: 1, longitude: 2 };
+      const PRINTED = ["20°30'00\"N 120°45'00\"W", "20.5000, -120.7500"];
+      const GONE = [
+        ["cleared", {}],
+        ["replaced", { coordinates: other }],
+        ["replaced and then cleared", { coordinates: other }, {}],
+      ] as const;
+      for (const [how, ...edits] of GONE) {
+        for (const field of ["caption", "altText"] as const) {
+          test(`is refused in its ${field} once they are ${how}, even saved again`, async () => {
+            const parts = setup();
+            await connect(parts.account);
+            const id = await addSelect("noExif");
+            parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
+            for (const next of edits) parts.captures.save(id, { edits: next, locationHidden: true });
+            for (const printed of PRINTED) {
+              const own = { caption: null, altText: null, [field]: `The pier, ${printed}` };
+              parts.captionStore.setOverride(id, own, false);
+              const post = await postNow(parts.publisher, id);
+              expect([printed, post.state]).toEqual([printed, "failed"]);
+              expect(post.error).toContain("has its coordinates");
+              for (const secret of [...PRINTED, "20.5", "120.75"]) expect(post.error).not.toContain(secret);
+            }
+            expectNothingSent();
+          });
+        }
+      }
+
+      test("is let through on another photo, and they go with the photo when it is deleted", async () => {
+        const parts = setup();
+        await connect(parts.account);
+        const id = await addSelect("noExif");
+        const another = await addSelect("portrait");
+        parts.captures.save(id, { edits: { coordinates: typed }, locationHidden: false });
+        parts.captures.save(id, { edits: {}, locationHidden: false });
+        expect(parts.captures.privatePlaces(id)).toEqual([typed]);
+
+        hide(parts, another);
+        write(parts, another, PRINTED[0] ?? "");
+        confirm(parts, another);
+        expect((await postNow(parts.publisher, another)).state).toBe("published");
+
+        library.remove(id);
+        expect(db.query("SELECT * FROM past_coordinates").all()).toEqual([]);
+      });
+    });
+
+    test("is not uploaded when its location is hidden while an earlier frame is deleted", async () => {
+      const { parts, id, arm } = await withHidingDuring("deletion");
+      // The first attempt leaves its frame in the bucket for the retry to replace.
+      instagram.fail("container", "transient");
+      const post = await postNow(parts.publisher, id);
+      expect(post.state).toBe("retrying");
+      expect(uploads()).toHaveLength(1);
+      arm();
+      await after(parts.publisher, 2 * MINUTE);
+
+      expect(parts.publisher.post(post.id)?.error).toContain(AGAIN);
+      expect(uploads()).toHaveLength(1);
+      expect(instagram.media).toHaveLength(0);
+    });
   });
 });
 
@@ -928,6 +1458,36 @@ describe("a publish interrupted part way", () => {
     expect(publisher.post(started.post.id)?.state).toBe("published");
   });
 
+  test("by a stop while Instagram processes the image is published once after it", async () => {
+    const before = setup();
+    await connect(before.account);
+    const id = await addSelect("portrait");
+    const { sleep } = clock;
+    const waiting = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    clock.sleep = () => {
+      waiting.resolve();
+      return stopped.promise;
+    };
+    const started = await before.publisher.publish({ selectIds: [id], dryRun: false });
+    if (started.status !== "started") throw new Error(started.status);
+    await waiting.promise;
+    clock.sleep = sleep;
+
+    const { publisher } = setup();
+    publisher.recover();
+    await publisher.runDue();
+
+    expect(publisher.post(started.post.id)?.state).toBe("published");
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers().map((c) => c.status)).toEqual(["FINISHED", "PUBLISHED"]);
+
+    await instagram.stop();
+    stopped.resolve();
+    await started.done;
+    expect(publisher.post(started.post.id)?.state).toBe("published");
+  });
+
   test("by a restart before Instagram was asked to publish is published once after it", async () => {
     const before = setup();
     await connect(before.account);
@@ -947,6 +1507,98 @@ describe("a publish interrupted part way", () => {
 
     await stopStale(started.done);
     expect(publisher.post(started.post.id)?.state).toBe("published");
+    expect(instagram.media).toHaveLength(1);
+  });
+});
+
+describe("a retry that finds its container still being published", () => {
+  /** Answers IN_PROGRESS for a container asked to publish, until told to say what the fake knows. */
+  function slowStatus() {
+    const slow = { on: true };
+    const parts = setup({
+      wrapApi: (api) => ({
+        ...api,
+        async containerStatus(...args) {
+          const status = await api.containerStatus(...args);
+          return slow.on && status === "PUBLISHED" ? "IN_PROGRESS" : status;
+        },
+      }),
+    });
+    return { ...parts, slow };
+  }
+
+  test("waits, and records the post once Instagram says it is out", async () => {
+    const { publisher, account, slow } = slowStatus();
+    await connect(account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "lost");
+
+    const first = await postNow(publisher, id);
+    await after(publisher, RETRY_DELAYS[0]);
+    expect(publisher.post(first.id)).toMatchObject({ state: "retrying", attempts: 2 });
+    expect(instagram.containers()).toHaveLength(1);
+
+    slow.on = false;
+    await after(publisher, RETRY_DELAYS[1]);
+
+    expect(publisher.post(first.id)).toMatchObject({
+      state: "published",
+      permalink: instagram.media[0]?.permalink,
+    });
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+  });
+
+  test("waits after a restart too", async () => {
+    const before = slowStatus();
+    await connect(before.account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "hang");
+    const started = await before.publisher.publish({ selectIds: [id], dryRun: false });
+    if (started.status !== "started") throw new Error(started.status);
+    while (instagram.media.length === 0) await Bun.sleep(5);
+
+    const { publisher } = slowStatus();
+    publisher.recover();
+    await publisher.runDue();
+
+    expect(publisher.post(started.post.id)?.state).toBe("retrying");
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+    await stopStale(started.done);
+  });
+
+  test("ends as unconfirmed, out of the pool, for its owner to settle", async () => {
+    const { publisher, account } = slowStatus();
+    await connect(account);
+    const id = await addSelect("portrait");
+    instagram.fail("publish", "lost");
+
+    const first = await postNow(publisher, id);
+    for (const delay of RETRY_DELAYS) await after(publisher, delay);
+    expect(publisher.post(first.id)).toMatchObject({ state: "unconfirmed", attempts: 4 });
+    for (let i = 0; i < 6; i++) await after(publisher, UNCONFIRMED_CHECK_MS);
+
+    expect(publisher.post(first.id)?.state).toBe("unconfirmed");
+    expect(library.pool()).toEqual([]);
+    expect(instagram.media).toHaveLength(1);
+    expect(instagram.containers()).toHaveLength(1);
+    expect(await publisher.resolve(first.id, { posted: true })).toMatchObject({ state: "published" });
+  });
+
+  test("makes a new container when Instagram was never asked to publish the first", async () => {
+    const { publisher, account } = setup();
+    await connect(account);
+    instagram.setProcessingPolls(1000);
+    const id = await addSelect("portrait");
+
+    const first = await postNow(publisher, id);
+    expect(first.error).toContain("took too long");
+    instagram.setProcessingPolls(1);
+    await after(publisher, RETRY_DELAYS[0]);
+
+    expect(publisher.post(first.id)).toMatchObject({ state: "published", attempts: 2 });
+    expect(instagram.containers().map((c) => c.status)).toEqual(["IN_PROGRESS", "PUBLISHED"]);
     expect(instagram.media).toHaveLength(1);
   });
 });

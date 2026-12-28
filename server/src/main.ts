@@ -8,11 +8,11 @@ import { openDatabase } from "./db";
 import { startFakes } from "./fakes";
 import { createLibrary, errorKind } from "./library";
 import { migrations } from "./migrations";
-import { SCHEDULE_INTERVAL_MS } from "./scheduler";
+import { startScheduleTimer } from "./schedule-timer";
 import { MAX_UPLOAD_BYTES } from "./upload";
 
-/** How often the inbox is scanned for new files. */
-const INBOX_SCAN_INTERVAL_MS = 2 * 60 * 1000;
+/** How often the inbox is looked at for new files. */
+const INBOX_LOOK_INTERVAL_MS = 5 * 1000;
 /** How often due retries run. */
 const RETRY_INTERVAL_MS = 30 * 1000;
 /** How often gallery output runs: retried writes, privacy changes and removals. */
@@ -102,15 +102,16 @@ if (!existsSync(resolve(webDir, "index.html"))) {
   console.log("The UI has not been built; the API is running alone. Run `bun run build` to build it.");
 }
 
-const scanInbox = () =>
+const lookInInbox = () =>
   library
-    .scanInbox()
-    .then(({ added, rejected }) => {
-      if (added + rejected > 0) console.log(`Inbox: ${added} added, ${rejected} rejected.`);
+    .lookInInbox()
+    .then((result) => {
+      if (result === undefined || result.added + result.rejected === 0) return;
+      console.log(`Inbox: ${result.added} added, ${result.rejected} rejected.`);
     })
     .catch((error) => console.error(`Inbox scan failed (${errorKind(error)}).`));
-void scanInbox();
-const inboxTimer = setInterval(scanInbox, INBOX_SCAN_INTERVAL_MS);
+void lookInInbox();
+const inboxTimer = setInterval(lookInInbox, INBOX_LOOK_INTERVAL_MS);
 
 const runDue = () =>
   app.publisher.runDue().catch((error) => console.error(`Publishing retries failed (${errorKind(error)}).`));
@@ -121,10 +122,7 @@ const retryTimer = setInterval(runDue, RETRY_INTERVAL_MS);
 const runGallery = () => app.gallery.runDue();
 void runGallery();
 const galleryTimer = setInterval(runGallery, GALLERY_INTERVAL_MS);
-const tick = () =>
-  app.scheduler.tick().catch((error) => console.error(`The schedule could not run (${errorKind(error)}).`));
-void tick();
-const scheduleTimer = setInterval(tick, SCHEDULE_INTERVAL_MS);
+const stopSchedule = startScheduleTimer(app.scheduler);
 const refreshToken = () => app.instagramAccount.refreshIfDue().catch(() => {});
 void refreshToken();
 const tokenTimer = setInterval(refreshToken, TOKEN_CHECK_INTERVAL_MS);
@@ -140,12 +138,13 @@ const shutdown = () => {
   clearInterval(inboxTimer);
   clearInterval(retryTimer);
   clearInterval(galleryTimer);
-  clearInterval(scheduleTimer);
+  stopSchedule();
   clearInterval(tokenTimer);
   clearInterval(housekeepingTimer);
   // Let requests in flight finish, the fakes they may be using still up, before the database closes.
   server
     .stop()
+    .finally(() => library.settled())
     .finally(() => fakes?.stop())
     .finally(() => {
       db.close();

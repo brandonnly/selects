@@ -1,15 +1,26 @@
 import type { PrivacyZone, Rejection, Select } from "@selects/server";
 import { FolderInput, LayoutGrid, Map as MapIcon, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api";
 import { LazyLibraryMap } from "@/components/lazy-library-map";
 import { SelectDetails } from "@/components/select-details";
+import { SelectGrid } from "@/components/select-grid";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type Listed, withUpload } from "@/lib/library";
+import { dropWhenGone } from "@/lib/image";
+import { isBehind, type Listed, withUpload } from "@/lib/library";
+import { pollWhileVisible } from "@/lib/polling";
 import { recentAnswers, useOverdue } from "@/lib/recent-answers";
-import { ACCEPTED_FILES, createBatches, type UploadResponse, uploadFile } from "@/lib/upload";
+import { createResender } from "@/lib/resend";
+import {
+  ACCEPTED_FILES,
+  type AskKnown,
+  createBatches,
+  type UploadResponse,
+  uploadFile,
+  uploadUnlessKnown,
+} from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { Screen } from "./screen";
 
@@ -17,12 +28,16 @@ type UploadItem = {
   key: number;
   name: string;
   progress: number;
-  state: "waiting" | "uploading" | "reading" | "done";
+  state: "waiting" | "uploading" | "reading" | "disconnected" | "done";
+  lostConnection?: true;
   result?: UploadResponse;
 };
 
+const WAITING_FOR_CONNECTION = "Waiting for the connection";
+
 /** Uploads run this many at a time. */
 const PARALLEL_UPLOADS = 2;
+const INBOX_POLL_MS = 10_000;
 
 let nextUploadKey = 0;
 
@@ -49,12 +64,14 @@ export function LibraryScreen() {
   const [runBatch] = useState(() => createBatches(PARALLEL_UPLOADS));
   const overdue = useOverdue(listed === kept?.listed && !loadError);
   const refreshTurn = useRef(0);
+  const refreshing = useRef<number>(undefined);
   /** What uploads answered since the newest refresh began, which its answer may not have. */
   const answered = useRef<UploadResponse[]>([]);
 
   const refresh = useCallback(async () => {
     // Only the newest answer is shown: an older one arriving late would drop what was added since.
     const turn = ++refreshTurn.current;
+    refreshing.current = turn;
     answered.current = [];
     const read = lastLibrary.startRead();
     try {
@@ -82,6 +99,8 @@ export function LibraryScreen() {
       setLoadError(library.error !== null || rejected.error !== null || privacyZones.error !== null);
     } catch {
       if (turn === refreshTurn.current) setLoadError(true);
+    } finally {
+      if (refreshing.current === turn) refreshing.current = undefined;
     }
   }, [kept]);
 
@@ -95,6 +114,19 @@ export function LibraryScreen() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refresh]);
 
+  const shown = useRef<Listed>({ selects, rejections });
+  shown.current = { selects, rejections };
+  useEffect(
+    () =>
+      pollWhileVisible(async () => {
+        const answer = await api.library.newest.get().catch(() => undefined);
+        // Another refresh would take the place of one under way, which on a slow connection never ends.
+        if (refreshing.current !== undefined) return;
+        if (answer?.data && isBehind(shown.current, answer.data)) void refresh();
+      }, INBOX_POLL_MS),
+    [refresh],
+  );
+
   const update = (key: number, change: Partial<UploadItem>) =>
     setUploads((items) => items.map((item) => (item.key === key ? { ...item, ...change } : item)));
 
@@ -104,15 +136,31 @@ export function LibraryScreen() {
       ...items,
       ...batch.map(({ file, key }) => ({ key, name: file.name, progress: 0, state: "waiting" as const })),
     ]);
+    const resend = createResender();
     const markPosted = alreadyPosted;
+    const listed = selects ?? [];
+    const ask: AskKnown = async (sha256, signal) =>
+      (await api.uploads.known.post({ sha256, alreadyPosted: markPosted }, { fetch: { signal } })).data;
     await runBatch(
       batch,
       async ({ file, key }) => {
         update(key, { state: "uploading" });
-        const result = await uploadFile(file, {
-          alreadyPosted: markPosted,
-          onProgress: (progress) => update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
-        });
+        const result = await resend(
+          file,
+          () =>
+            uploadUnlessKnown(file, {
+              listed,
+              ask,
+              send: (signal) =>
+                uploadFile(file, {
+                  alreadyPosted: markPosted,
+                  onProgress: (progress) =>
+                    update(key, { progress, state: progress >= 1 ? "reading" : "uploading" }),
+                  signal,
+                }),
+            }),
+          () => update(key, { state: "disconnected", lostConnection: true, progress: 0 }),
+        );
         update(key, { state: "done", progress: 1, result });
         answered.current.push(result);
         setListed((listed) => withUpload(listed, result));
@@ -135,6 +183,18 @@ export function LibraryScreen() {
     await refresh();
   };
 
+  const grid = useMemo(
+    () => (
+      <SelectGrid
+        selects={selects ?? []}
+        className="grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-5 lg:gap-2"
+      >
+        {(select) => <SelectTile select={select} onOpen={setOpen} />}
+      </SelectGrid>
+    ),
+    [selects],
+  );
+
   const finished = uploads.filter((item) => item.state === "done");
 
   return (
@@ -154,7 +214,6 @@ export function LibraryScreen() {
           multiple
           accept={ACCEPTED_FILES}
           className="hidden"
-          data-testid="upload-input"
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = "";
@@ -198,6 +257,10 @@ export function LibraryScreen() {
               </Button>
             )}
           </div>
+          <p role="status" className="sr-only">
+            {uploads.some(({ state, lostConnection }) => lostConnection && state !== "done") &&
+              WAITING_FOR_CONNECTION}
+          </p>
           <ul className="flex flex-col divide-y border-t">
             {uploads.map((item) => (
               <UploadRow key={item.key} item={item} />
@@ -253,35 +316,7 @@ export function LibraryScreen() {
           )}
         </TabsContent>
         <TabsContent value="grid" forceMount className="data-[state=inactive]:hidden">
-          <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-5 lg:gap-2">
-            {selects?.map((select) => (
-              <li key={select.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(select)}
-                  className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <img
-                    src={`/api/selects/${select.id}/thumbnail`}
-                    alt={select.fileName}
-                    loading="lazy"
-                    className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
-                  />
-                  {(select.alreadyPosted || select.post !== null) && (
-                    <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] bg-background/95 px-1 py-0.5 text-[11px] font-medium text-foreground">
-                      {select.alreadyPosted
-                        ? "Already posted"
-                        : select.post === "published"
-                          ? "Posted"
-                          : select.post === "unconfirmed"
-                            ? "Needs checking"
-                            : "Posting"}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {grid}
         </TabsContent>
       </Tabs>
 
@@ -298,7 +333,42 @@ export function LibraryScreen() {
   );
 }
 
-function UploadRow({ item }: { item: UploadItem }) {
+const SelectTile = memo(function SelectTile({
+  select,
+  onOpen,
+}: {
+  select: Select;
+  onOpen: (select: Select) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(select)}
+      className="group relative block aspect-[4/5] w-full overflow-hidden bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <img
+        ref={dropWhenGone}
+        src={`/api/selects/${select.id}/thumbnail`}
+        alt={select.fileName}
+        loading="lazy"
+        className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105"
+      />
+      {(select.alreadyPosted || select.post !== null) && (
+        <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] bg-background/95 px-1 py-0.5 text-[11px] font-medium text-foreground">
+          {select.alreadyPosted
+            ? "Already posted"
+            : select.post === "published"
+              ? "Posted"
+              : select.post === "unconfirmed"
+                ? "Needs checking"
+                : "Posting"}
+        </span>
+      )}
+    </button>
+  );
+});
+
+const UploadRow = memo(function UploadRow({ item }: { item: UploadItem }) {
   const { text, tone } = uploadStatus(item);
   return (
     <li className="flex flex-col gap-1.5 px-3 py-2.5">
@@ -320,8 +390,8 @@ function UploadRow({ item }: { item: UploadItem }) {
           className="h-1.5 overflow-hidden rounded-full bg-muted"
         >
           <div
-            className="h-full bg-primary transition-[width]"
-            style={{ width: `${item.progress * 100}%` }}
+            className="h-full bg-primary transition-transform"
+            style={{ transform: `translateX(${(item.progress - 1) * 100}%)` }}
           />
         </div>
       )}
@@ -335,7 +405,7 @@ function UploadRow({ item }: { item: UploadItem }) {
       </p>
     </li>
   );
-}
+});
 
 function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | "error" } {
   switch (item.state) {
@@ -345,6 +415,8 @@ function uploadStatus(item: UploadItem): { text: string; tone: "muted" | "ok" | 
       return { text: "Uploading", tone: "muted" };
     case "reading":
       return { text: "Reading the file", tone: "muted" };
+    case "disconnected":
+      return { text: WAITING_FOR_CONNECTION, tone: "muted" };
     case "done":
       break;
   }

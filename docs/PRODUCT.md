@@ -23,9 +23,12 @@ single-tenant: there are no users, roles or second accounts. Everything personal
 
 ### Ingest
 
-- Two routes: web upload, and an inbox folder scanned every few minutes.
+- Two routes: web upload, and an inbox folder looked at every few seconds
+  ([ADR 0014](adr/0014-inbox-looks.md)).
 - JPEG, PNG and TIFF are accepted. Everything else is rejected.
 - Uploads take several files at once with per-file progress, up to 200 MB each by default.
+  A file whose connection drops waits and is sent again, for up to five minutes without a
+  connection. One that keeps being cut off after a megabyte or more is sent four times at most.
 - The inbox is emptied as it is processed: an ingested file moves into the app's storage, and a
   duplicate or unsupported file moves to a `rejected` subfolder with its reason shown in the UI.
 - A thumbnail is generated at ingest.
@@ -106,6 +109,9 @@ single-tenant: there are no users, roles or second accounts. Everything personal
 - A select inside any zone, or with no GPS data, has no coordinates on its frame, in its caption
   or in the manifest.
 - Any other select can have its location hidden individually.
+- A caption or alt text written for a select while its location was published is not posted once it
+  no longer is, until its owner has checked it and saved it again. With the select's coordinates in it
+  as Selects prints them, it is not posted even then.
 
 ### Instagram
 
