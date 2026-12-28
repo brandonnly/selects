@@ -120,10 +120,11 @@ showing its location, moving it or deleting it included. This includes text for 
 had a location, as that is not known either, and any text of a post under way since before gallery
 output existed, as nothing says whether it was written by hand.
 
-The rewrite happens on the next run of the gallery's timer, every 30 seconds, while the bucket
-accepts writes. It does not happen while Selects is stopped, or while it runs in the other mode
-(fake or live) from the one the post was made in. Copies a reader or cache took before then are
-beyond Selects' reach.
+The rewrite starts as soon as the change is saved, ahead of any image waiting to be written, and is
+retried while the bucket refuses writes. A location shown again is listed on a later run: the
+gallery's timer runs every 30 seconds. No rewrite happens while Selects is stopped, or while it
+runs in the other mode (fake or live) from the one the post was made in. Copies a reader or cache
+took before then are beyond Selects' reach.
 
 ## Removing a post
 

@@ -1,6 +1,7 @@
 import { Elysia, t } from "elysia";
 import { type CaptureEdits, type Captures, isCaptureTime } from "./capture";
-import type { Zones } from "./zones";
+import type { Gallery } from "./gallery";
+import type { Zone, Zones } from "./zones";
 
 const notFound = { error: "Not found" } as const;
 
@@ -40,7 +41,16 @@ const newZoneSchema = t.Union([
 ]);
 
 /** Editing a select's capture data, hiding its location, and privacy zones. */
-export function captureRoutes({ captures, zones }: { captures: Captures; zones: Zones }) {
+export function captureRoutes({
+  captures,
+  zones,
+  gallery,
+}: {
+  captures: Captures;
+  zones: Zones;
+  gallery: Gallery;
+}) {
+  const addZone = (zone: Zone) => gallery.withholding(undefined, () => zones.add(zone));
   return new Elysia()
     .get(
       "/api/selects/:id/capture",
@@ -57,7 +67,9 @@ export function captureRoutes({ captures, zones }: { captures: Captures; zones: 
         if (typeof edits.camera === "string") edits.camera = edits.camera.trim();
         if (typeof edits.lens === "string") edits.lens = edits.lens.trim();
         return (
-          captures.save(params.id, { edits, locationHidden: body.locationHidden }) ?? status(404, notFound)
+          gallery.withholding(params.id, () =>
+            captures.save(params.id, { edits, locationHidden: body.locationHidden }),
+          ) ?? status(404, notFound)
         );
       },
       {
@@ -68,11 +80,11 @@ export function captureRoutes({ captures, zones }: { captures: Captures; zones: 
     .post(
       "/api/zones",
       ({ body, status }) => {
-        if (!("selectId" in body)) return status(201, zones.add(body));
+        if (!("selectId" in body)) return status(201, addZone(body));
         const location = captures.location(body.selectId);
         if (location === undefined) return status(404, notFound);
         if (location === null) return status(409, { error: "The select has no location." });
-        return status(201, zones.add({ ...location, radiusMetres: body.radiusMetres }));
+        return status(201, addZone({ ...location, radiusMetres: body.radiusMetres }));
       },
       { body: newZoneSchema },
     )
